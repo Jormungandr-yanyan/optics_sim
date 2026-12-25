@@ -1,11 +1,13 @@
 /**
- * 傅里叶叠层显微 (FPM) 实验插件入口 (严格遵循平台统一 Experiment Contract)
+ * 傅里叶叠层显微 (FPM / tcFPM) 实验插件入口 (严格遵循平台统一 Experiment Contract)
  */
 import { WAVELENGTHS } from '../../core/catalog.js';
 import { syncSliderFill, syncAllSliders } from '../../ui/controls.js';
 import {
     FPM_N_HR,
     FPM_OBJECTIVES,
+    FPM_LED_LAYOUTS,
+    FPM_CALIB_MODES,
     FPM_SAMPLE_MAP,
     FpmEngine,
     computeFpmMetrics
@@ -17,23 +19,29 @@ import { buildFpmMarkup } from './template.js';
 const DEFAULT_PARAMS = Object.freeze({
     sampleType: 'usaf',
     customFileName: '',
-    wavelength: 'green',
+    wavelength: 'red',
     objectiveKey: '4x',
-    ledGrid: 7,
-    ledPitchMm: 4.0,
-    ledHeightMm: 55,
+    ledLayout: 'annular69',
+    ledPitchMm: 5.0,
+    ledHeightMm: 80,
     defocusUm: 0,
     noisePct: 0.5,
     algorithm: 'rpie',
-    maxIters: 50,
-    recoverPupil: true
+    maxIters: 80,
+    recoverPupil: true,
+    // Wei et al. (2021) Eq. (5) 典型双重 LED 位置偏差与两步校准默认配置
+    calibMode: 'tcfpm',
+    offsetXMm: 1.5,
+    offsetYMm: -1.2,
+    offsetThetaDeg: 3.0,
+    ledJitterMm: 0.5
 });
 
 export const FpmExperiment = {
     id: 'fpm',
     name: '傅里叶叠层显微 (FPM)',
     shortName: '叠层显微',
-    summary: '多角度 LED 阵列照明、合成大数值孔径超分辨与叠层定量相位恢复',
+    summary: '经典无限远物镜+匹配筒镜、环形非周期 LED 阵列与两步位置校准 tcFPM',
 
     mount(host) {
         const { stage, uiRoot, windowManager, prefs } = host;
@@ -47,6 +55,7 @@ export const FpmExperiment = {
                 animatePhotons: prefs.animate,
                 showBeamGlow: prefs.showBeamGlow,
                 showLabels: prefs.showLabels,
+                specMode: 'spec',   // 'spec' | 'calib'
                 ampMode: 'rec',     // 'rec' | 'split' | 'gt'
                 splitRatio: 0.5,
                 phaseMode: 'rec'    // 'rec' | 'gt' | 'pupil'
@@ -56,10 +65,12 @@ export const FpmExperiment = {
                 scannedCount: 1,
                 iterCount: 0,
                 isRunning: false,
-                runPhase: 'idle',   // 'idle' | 'scanning' | 'reconstructing'
+                runPhase: 'idle',   // 'idle' | 'scanning' | 'reconstructing' | 'fast'
                 lossHistory: [],
                 lastAmpRmse: null,
                 lastPhaseRmse: null,
+                lastIntensityCC: null,
+                lastPhaseCC: null,
                 metrics: null
             }
         };
@@ -102,6 +113,15 @@ export const FpmExperiment = {
             syncReadouts();
         }
 
+        function resetRuntimeMetrics() {
+            store.runtime.iterCount = 0;
+            store.runtime.lossHistory = [];
+            store.runtime.lastAmpRmse = null;
+            store.runtime.lastPhaseRmse = null;
+            store.runtime.lastIntensityCC = null;
+            store.runtime.lastPhaseCC = null;
+        }
+
         function executeOneIteration(renderNow = true) {
             const res = engine.runOneIteration(store.params, store.runtime.iterCount);
             store.runtime.iterCount += 1;
@@ -109,6 +129,8 @@ export const FpmExperiment = {
             store.runtime.lossHistory.push(res.dataRmse);
             store.runtime.lastAmpRmse = res.ampRmse;
             store.runtime.lastPhaseRmse = res.phaseRmse;
+            store.runtime.lastIntensityCC = res.intensityCC;
+            store.runtime.lastPhaseCC = res.phaseCC;
             if (renderNow) {
                 syncLedMatrixDOM();
                 syncReadouts();
@@ -135,20 +157,23 @@ export const FpmExperiment = {
                         store.runtime.runPhase = 'reconstructing';
                         store.runtime.activeLedIdx = 0;
                         syncRunButton();
-                        windowManager.showToast(`已采集 ${leds.length} 帧，启动 ${store.params.algorithm.toUpperCase()} 叠层重建`);
+                        const cm = FPM_CALIB_MODES[store.params.calibMode] || FPM_CALIB_MODES.tcfpm;
+                        windowManager.showToast(`已采集 ${leds.length} 帧，启动 ${cm.shortLabel} + ${store.params.algorithm.toUpperCase()}`);
                     }
                 }
             } else if (store.runtime.runPhase === 'reconstructing') {
-                // 前 15 轮慢速教学演示（每 2 帧 1 轮），后续高轮次自适应加速（每帧 1-2 轮），兼顾直观性与 50-150 轮流畅度
-                const earlyPhase = store.runtime.iterCount < 15;
-                if (earlyPhase) {
+                const inCalib = engine.calibState.phase === 'step1' || engine.calibState.phase === 'step2';
+                const earlyPhase = store.runtime.iterCount < 12;
+                if (earlyPhase && !inCalib) {
                     tickDivider++;
                     if (tickDivider < 2) return;
                     tickDivider = 0;
                 }
-                const batch = earlyPhase ? 1 : (store.params.maxIters >= 90 ? 2 : 1);
-                for (let b = 0; b < batch && store.runtime.iterCount < store.params.maxIters; b++) {
+                const tStart = performance.now();
+                const maxBatch = inCalib ? 1 : (store.params.maxIters >= 80 ? 2 : 1);
+                for (let b = 0; b < maxBatch && store.runtime.iterCount < store.params.maxIters; b++) {
                     executeOneIteration(false);
+                    if (performance.now() - tStart > 16) break;
                 }
                 syncLedMatrixDOM();
                 syncReadouts();
@@ -156,10 +181,10 @@ export const FpmExperiment = {
                 scene3D.syncGeometry();
                 if (store.runtime.iterCount >= store.params.maxIters) {
                     stopRunFPM();
-                    windowManager.showToast(`重建完成 (${store.runtime.iterCount} 轮) · 合成 NA ${store.runtime.metrics.naSyn.toFixed(2)}`);
+                    const cs = engine.calibState;
+                    windowManager.showToast(`重建完成 (${store.runtime.iterCount} 轮) · 位置误差 ${cs.posErrCurrentMm.toFixed(2)} mm`);
                 }
             } else if (store.runtime.runPhase === 'fast') {
-                // 时间片分帧极速重建（单帧预算 ≤ 18 ms，避免 150 轮 × 81 LED 阻塞主线程）
                 const tStart = performance.now();
                 let steps = 0;
                 while (store.runtime.iterCount < store.params.maxIters && (steps === 0 || performance.now() - tStart < 18)) {
@@ -173,7 +198,8 @@ export const FpmExperiment = {
                 if (store.runtime.iterCount >= store.params.maxIters) {
                     const total = store.runtime.iterCount;
                     stopRunFPM();
-                    windowManager.showToast(`极速完成 ${total} 轮 ${store.params.algorithm.toUpperCase()} 重建`);
+                    const cs = engine.calibState;
+                    windowManager.showToast(`极速完成 ${total} 轮 · 位置误差 ${cs.posErrCurrentMm.toFixed(2)} mm`);
                 }
             }
         }
@@ -181,28 +207,56 @@ export const FpmExperiment = {
         function rebuildLedMatrixDOM() {
             const container = $('led-matrix-grid');
             if (!container) return;
-            const grid = store.params.ledGrid;
+            const layout = FPM_LED_LAYOUTS[store.params.ledLayout] || FPM_LED_LAYOUTS.annular69;
             const leds = engine.leds;
             container.innerHTML = '';
-            container.style.gridTemplateColumns = `repeat(${grid}, 1fr)`;
-            const dotPx = grid >= 9 ? 13 : (grid === 7 ? 16 : 20);
-            container.style.gap = grid >= 9 ? '4px' : '6px';
-
-            const mapRC = new Map();
-            leds.forEach(ld => mapRC.set(`${ld.row},${ld.col}`, ld));
             ledDotElements = new Array(leds.length);
 
-            for (let r = 0; r < grid; r++) {
-                for (let c = 0; c < grid; c++) {
-                    const ld = mapRC.get(`${r},${c}`);
+            if (layout.id === 'annular69') {
+                container.className = 'fpm-led-annular';
+                container.style.gridTemplateColumns = '';
+                container.style.gap = '';
+                const boardPx = 158;
+                const center = boardPx / 2;
+                const maxR = Math.max(1, layout.ringCount * store.params.ledPitchMm);
+                const scale = (center - 10) / maxR;
+
+                for (let i = 0; i < leds.length; i++) {
+                    const ld = leds[i];
                     const btn = document.createElement('button');
-                    btn.className = 'fpm-led-dot' + (ld.isBrightfield ? ' is-bf' : '');
+                    btn.className = 'fpm-led-dot is-annular' + (ld.isBrightfield ? ' is-bf' : '');
                     btn.dataset.ledIdx = String(ld.idx);
+                    const dotPx = ld.ring === 0 ? 11 : 9.5;
                     btn.style.width = `${dotPx}px`;
                     btn.style.height = `${dotPx}px`;
-                    btn.title = `LED (${ld.m}, ${ld.n}) · ${ld.isBrightfield ? '明场 BF' : '暗场 DF'} · NA ${ld.naIllu.toFixed(3)}`;
+                    btn.style.left = `${(center + ld.idealXMm * scale).toFixed(1)}px`;
+                    btn.style.top = `${(center + ld.idealYMm * scale).toFixed(1)}px`;
+                    btn.title = `${ld.coordLabel} · ${ld.isBrightfield ? '明场 BF' : '暗场 DF'} · NA ${ld.naIllu.toFixed(3)}`;
                     container.appendChild(btn);
                     ledDotElements[ld.idx] = btn;
+                }
+            } else {
+                const grid = layout.grid;
+                container.className = 'fpm-led-grid';
+                container.style.gridTemplateColumns = `repeat(${grid}, 1fr)`;
+                const dotPx = grid >= 9 ? 13 : 16;
+                container.style.gap = grid >= 9 ? '4px' : '6px';
+
+                const mapRC = new Map();
+                leds.forEach(ld => mapRC.set(`${ld.row},${ld.col}`, ld));
+
+                for (let r = 0; r < grid; r++) {
+                    for (let c = 0; c < grid; c++) {
+                        const ld = mapRC.get(`${r},${c}`);
+                        const btn = document.createElement('button');
+                        btn.className = 'fpm-led-dot' + (ld.isBrightfield ? ' is-bf' : '');
+                        btn.dataset.ledIdx = String(ld.idx);
+                        btn.style.width = `${dotPx}px`;
+                        btn.style.height = `${dotPx}px`;
+                        btn.title = `LED ${ld.coordLabel} · ${ld.isBrightfield ? '明场 BF' : '暗场 DF'} · NA ${ld.naIllu.toFixed(3)}`;
+                        container.appendChild(btn);
+                        ledDotElements[ld.idx] = btn;
+                    }
                 }
             }
             syncLedMatrixDOM();
@@ -261,12 +315,19 @@ export const FpmExperiment = {
             const metrics = runtime.metrics || computeFpmMetrics(params);
             const leds = engine.leds;
             const activeLed = leds[runtime.activeLedIdx] || leds[0];
+            const cs = engine.calibState;
 
             const pill = $('status-phase-pill');
             if (runtime.isRunning) {
-                pill.textContent = runtime.runPhase === 'scanning'
-                    ? `采集中 ${runtime.scannedCount}/${leds.length}`
-                    : `重建中 Iter ${runtime.iterCount}`;
+                if (runtime.runPhase === 'scanning') {
+                    pill.textContent = `采集中 ${runtime.scannedCount}/${leds.length}`;
+                } else if (cs.phase === 'step1') {
+                    pill.textContent = `Step 1 全局校正 · Iter ${runtime.iterCount}`;
+                } else if (cs.phase === 'step2') {
+                    pill.textContent = `Step 2 逐珠精校 · Iter ${runtime.iterCount}`;
+                } else {
+                    pill.textContent = `叠层收敛 · Iter ${runtime.iterCount}`;
+                }
                 pill.className = 'px-2 py-0.5 rounded-full text-[10px] font-medium bg-[#0a84ff]/30 text-[#64d2ff]';
             } else if (runtime.iterCount >= params.maxIters) {
                 pill.textContent = '超分辨已收敛';
@@ -285,17 +346,22 @@ export const FpmExperiment = {
                 modeBadge.className = activeLed.isBrightfield
                     ? 'text-[10px] font-mono-num px-1.5 rounded bg-[#64d2ff]/20 text-[#64d2ff]'
                     : 'text-[10px] font-mono-num px-1.5 rounded bg-[#ff9f0a]/22 text-[#ff9f0a]';
-                $('lr-led-overlay').textContent = `(${activeLed.m}, ${activeLed.n})`;
+                $('lr-led-overlay').textContent = activeLed.coordLabel;
                 $('lr-caption').textContent = `NA_i ${activeLed.naIllu.toFixed(3)} · 64² px`;
             }
 
             const ovPct = Math.round(metrics.linearOverlap * 100);
             const ovBadge = $('overlap-badge');
-            ovBadge.textContent = `重叠 ${ovPct}%`;
-            ovBadge.style.color = ovPct >= 55 ? '#30d158' : (ovPct >= 35 ? '#ff9f0a' : '#ff453a');
-
-            const visCount = runtime.iterCount > 0 ? leds.length : runtime.scannedCount;
-            $('spec-caption').textContent = `${visCount}/${leds.length} 孔径合成`;
+            if (view.specMode === 'calib') {
+                ovBadge.textContent = `Δr ${cs.posErrCurrentMm.toFixed(2)}mm`;
+                ovBadge.style.color = cs.posErrCurrentMm <= 0.20 ? '#30d158' : (cs.posErrCurrentMm <= 0.80 ? '#ff9f0a' : '#ff453a');
+                $('spec-caption').textContent = `初 ${cs.posErrInitMm.toFixed(2)} → 现 ${cs.posErrCurrentMm.toFixed(2)} mm`;
+            } else {
+                ovBadge.textContent = `重叠 ${ovPct}%`;
+                ovBadge.style.color = ovPct >= 55 ? '#30d158' : (ovPct >= 35 ? '#ff9f0a' : '#ff453a');
+                const visCount = runtime.iterCount > 0 ? leds.length : runtime.scannedCount;
+                $('spec-caption').textContent = `${visCount}/${leds.length} 孔径合成`;
+            }
 
             $('amp-rmse-badge').textContent = runtime.lastAmpRmse !== null
                 ? `E ${runtime.lastAmpRmse.toFixed(3)}`
@@ -306,15 +372,36 @@ export const FpmExperiment = {
 
             $('metric-iter').textContent = `${runtime.iterCount} / ${params.maxIters}`;
             $('metric-res').textContent = `${metrics.resRawUm.toFixed(2)} → ${metrics.resSynUm.toFixed(2)} μm`;
+            $('metric-cc').textContent = runtime.lastIntensityCC !== null
+                ? `I ${runtime.lastIntensityCC.toFixed(2)} · φ ${runtime.lastPhaseCC.toFixed(2)}`
+                : '--';
+
+            const posEl = $('metric-pos-err');
+            if (cs.posErrInitMm < 0.005) {
+                posEl.textContent = '0.00 mm (理想)';
+                posEl.style.color = '#30d158';
+            } else {
+                posEl.textContent = `${cs.posErrInitMm.toFixed(2)} → ${cs.posErrCurrentMm.toFixed(2)} mm`;
+                posEl.style.color = cs.posErrCurrentMm <= 0.20 ? '#30d158' : (cs.posErrCurrentMm <= 0.80 ? '#ff9f0a' : '#ff453a');
+            }
+
             const lastLoss = runtime.lossHistory.length ? runtime.lossHistory[runtime.lossHistory.length - 1] : null;
-            $('metric-loss').textContent = lastLoss !== null ? lastLoss.toFixed(4) : '--';
+            $('metric-loss').textContent = lastLoss !== null ? `RMSE ${lastLoss.toFixed(4)}` : 'RMSE --';
+
+            // 校准分页实时遥测
+            $('calib-global-est').textContent =
+                `${cs.estGlobalDx >= 0 ? '+' : ''}${cs.estGlobalDx.toFixed(2)}, ${cs.estGlobalDy >= 0 ? '+' : ''}${cs.estGlobalDy.toFixed(2)} mm · ${cs.estGlobalThetaDeg >= 0 ? '+' : ''}${cs.estGlobalThetaDeg.toFixed(1)}°`;
+            $('calib-pos-err').textContent = `${cs.posErrInitMm.toFixed(2)} → ${cs.posErrCurrentMm.toFixed(2)} mm`;
+            $('calib-cc-val').textContent = runtime.lastIntensityCC !== null
+                ? `I ${runtime.lastIntensityCC.toFixed(3)} / φ ${runtime.lastPhaseCC.toFixed(3)}`
+                : '--';
         }
 
         function syncUI() {
             const { params, view } = store;
             const metrics = computeFpmMetrics(params);
             store.runtime.metrics = metrics;
-            const { wl, obj, naSyn, gain } = metrics;
+            const { wl, obj, layout, naSyn, gain } = metrics;
             const leds = engine.leds;
             const bfCount = leds.filter(l => l.isBrightfield).length;
 
@@ -322,7 +409,7 @@ export const FpmExperiment = {
             const dot = $('hud-led-dot');
             dot.style.backgroundColor = wl.css;
             dot.style.boxShadow = `0 0 8px ${wl.css}`;
-            $('hud-obj-spec').textContent = obj.label;
+            $('hud-obj-spec').textContent = `${obj.mag}× ∞ · f_TL ${obj.tubeLensFocalMm}mm`;
             $('hud-syn-na').textContent = `NA_syn ${naSyn.toFixed(2)} (${gain.toFixed(1)}×)`;
 
             const sMeta = FPM_SAMPLE_MAP[params.sampleType];
@@ -330,6 +417,9 @@ export const FpmExperiment = {
                 ? (params.customFileName || '自定义样本')
                 : (sMeta ? sMeta.fullName : 'USAF 1951 分辨率靶');
             $('led-bf-count').textContent = `BF ${bfCount} · DF ${leds.length - bfCount}`;
+
+            $('spec-panel-title').textContent = view.specMode === 'calib' ? 'LED 位置校准' : '合成频谱';
+            $('btn-spec-mode').textContent = view.specMode === 'calib' ? '位置图' : '频谱';
 
             $('btn-amp-mode').textContent = view.ampMode === 'rec' ? '重建' : (view.ampMode === 'split' ? '对比' : '真值');
             canvas2D.ampCanvas.style.cursor = view.ampMode === 'split' ? 'ew-resize' : 'default';
@@ -357,12 +447,19 @@ export const FpmExperiment = {
             uiRoot.querySelectorAll('.wl-btn').forEach(btn => {
                 btn.classList.toggle('is-active', btn.dataset.wl === params.wavelength);
             });
-            uiRoot.querySelectorAll('.grid-btn').forEach(btn => {
-                btn.classList.toggle('is-active', parseInt(btn.dataset.grid, 10) === params.ledGrid);
+            uiRoot.querySelectorAll('.layout-btn').forEach(btn => {
+                btn.classList.toggle('is-active', btn.dataset.layout === params.ledLayout);
             });
             uiRoot.querySelectorAll('.obj-spec-btn').forEach(btn => {
                 btn.classList.toggle('is-active', btn.dataset.obj === params.objectiveKey);
             });
+            uiRoot.querySelectorAll('.calib-mode-btn').forEach(btn => {
+                btn.classList.toggle('is-active', btn.dataset.calib === params.calibMode);
+            });
+
+            $('optics-pairing-badge').textContent =
+                `M = ${obj.tubeLensFocalMm} / ${obj.fObjMm} = ${obj.mag.toFixed(1)}× · ${obj.opticalSystem}`;
+            $('label-pitch').textContent = layout.id === 'annular69' ? '环间距 r' : 'LED 间距 p';
 
             $('algo-type').value = params.algorithm;
             $('slider-iters').value = params.maxIters;
@@ -377,10 +474,21 @@ export const FpmExperiment = {
             $('val-noise').textContent = `${params.noisePct.toFixed(1)}%`;
             $('chk-pupil-rec').checked = params.recoverPupil;
 
-            $('bom-led-model').textContent = `FPM-LED-${params.ledGrid}×${params.ledGrid}`;
-            $('bom-led-desc').textContent = `${params.ledGrid}×${params.ledGrid} 可编程 RGB SMD 阵列 (${params.ledPitchMm.toFixed(1)}mm 间距 · h=${params.ledHeightMm}mm)`;
+            $('slider-ox').value = params.offsetXMm;
+            $('val-ox').textContent = `${params.offsetXMm >= 0 ? '+' : ''}${params.offsetXMm.toFixed(1)} mm`;
+            $('slider-oy').value = params.offsetYMm;
+            $('val-oy').textContent = `${params.offsetYMm >= 0 ? '+' : ''}${params.offsetYMm.toFixed(1)} mm`;
+            $('slider-otheta').value = params.offsetThetaDeg;
+            $('val-otheta').textContent = `${params.offsetThetaDeg >= 0 ? '+' : ''}${params.offsetThetaDeg.toFixed(1)}°`;
+            $('slider-jitter').value = params.ledJitterMm;
+            $('val-jitter').textContent = `±${params.ledJitterMm.toFixed(1)} mm`;
+
+            $('bom-led-model').textContent = layout.model;
+            $('bom-led-desc').textContent = `${layout.descPrefix} (${layout.id === 'annular69' ? 'r' : 'p'}=${params.ledPitchMm.toFixed(1)}mm · h=${params.ledHeightMm}mm)`;
             $('bom-obj-model').textContent = obj.model;
             $('bom-obj-desc').textContent = obj.desc;
+            $('bom-tube-model').textContent = obj.tubeLensModel;
+            $('bom-tube-desc').textContent = obj.tubeLensDesc;
 
             syncRunButton();
             syncReadouts();
@@ -392,10 +500,7 @@ export const FpmExperiment = {
             store.runtime.metrics = engine.buildSystemAndForward(store.params);
             store.runtime.activeLedIdx = 0;
             store.runtime.scannedCount = 1;
-            store.runtime.iterCount = 0;
-            store.runtime.lossHistory = [];
-            store.runtime.lastAmpRmse = null;
-            store.runtime.lastPhaseRmse = null;
+            resetRuntimeMetrics();
 
             rebuildLedMatrixDOM();
             syncUI();
@@ -405,7 +510,7 @@ export const FpmExperiment = {
         }
 
         function switchControlTab(tabName) {
-            ['experiment', 'optics'].forEach(key => {
+            ['experiment', 'calib', 'optics'].forEach(key => {
                 const panel = $('tab-' + key);
                 if (!panel) return;
                 const active = key === tabName;
@@ -425,12 +530,9 @@ export const FpmExperiment = {
             }
             if (store.runtime.iterCount >= store.params.maxIters) {
                 engine.resetReconstruction();
-                store.runtime.iterCount = 0;
+                resetRuntimeMetrics();
                 store.runtime.scannedCount = 1;
                 store.runtime.activeLedIdx = 0;
-                store.runtime.lossHistory = [];
-                store.runtime.lastAmpRmse = null;
-                store.runtime.lastPhaseRmse = null;
             }
             store.runtime.isRunning = true;
             store.runtime.runPhase = store.runtime.scannedCount < engine.leds.length ? 'scanning' : 'reconstructing';
@@ -442,12 +544,9 @@ export const FpmExperiment = {
         function instantReconstruct() {
             stopRunFPM();
             engine.resetReconstruction();
-            store.runtime.iterCount = 0;
+            resetRuntimeMetrics();
             store.runtime.scannedCount = engine.leds.length;
             store.runtime.activeLedIdx = 0;
-            store.runtime.lossHistory = [];
-            store.runtime.lastAmpRmse = null;
-            store.runtime.lastPhaseRmse = null;
             store.runtime.isRunning = true;
             store.runtime.runPhase = 'fast';
             syncRunButton();
@@ -457,12 +556,9 @@ export const FpmExperiment = {
         function clearReconstruction() {
             stopRunFPM();
             engine.resetReconstruction();
-            store.runtime.iterCount = 0;
+            resetRuntimeMetrics();
             store.runtime.scannedCount = 1;
             store.runtime.activeLedIdx = 0;
-            store.runtime.lossHistory = [];
-            store.runtime.lastAmpRmse = null;
-            store.runtime.lastPhaseRmse = null;
             syncLedMatrixDOM();
             syncReadouts();
             canvas2D.render(engine, store.runtime.metrics, store);
@@ -509,20 +605,40 @@ export const FpmExperiment = {
                 return;
             }
 
-            const gridBtn = e.target.closest('[data-grid]');
-            if (gridBtn) {
-                const n = parseInt(gridBtn.dataset.grid, 10);
-                store.params.ledGrid = n;
+            const layoutBtn = e.target.closest('[data-layout]');
+            if (layoutBtn) {
+                const key = layoutBtn.dataset.layout;
+                const layout = FPM_LED_LAYOUTS[key];
+                if (!layout) return;
+                store.params.ledLayout = key;
+                store.params.ledPitchMm = layout.defaultPitchMm;
+                const obj = FPM_OBJECTIVES[store.params.objectiveKey] || FPM_OBJECTIVES['4x'];
+                store.params.ledHeightMm = obj.key === '10x' ? obj.defaultHeightMm : layout.defaultHeightMm;
                 rebuildPhysics(true);
-                windowManager.showToast(`LED 阵列切换为 ${n}×${n} (${n * n} 颗)`);
+                windowManager.showToast(`已切换为 ${layout.label} LED 阵列 (${layout.count} 颗)`);
                 return;
             }
 
             const objBtn = e.target.closest('[data-obj]');
             if (objBtn) {
-                store.params.objectiveKey = objBtn.dataset.obj;
+                const key = objBtn.dataset.obj;
+                const obj = FPM_OBJECTIVES[key];
+                if (!obj) return;
+                store.params.objectiveKey = key;
+                // 切换 10×/0.30 时自动将 LED 高度匹配至 45 mm 保证暗场覆盖；切回 2×/4× 恢复 80 mm
+                store.params.ledHeightMm = obj.defaultHeightMm;
                 rebuildPhysics(true);
-                windowManager.showToast(`物镜切换为 ${FPM_OBJECTIVES[store.params.objectiveKey].label}`);
+                windowManager.showToast(`已配对 ${obj.label} (∞) + ${obj.tubeLensShort} · h=${obj.defaultHeightMm}mm`);
+                return;
+            }
+
+            const calibBtn = e.target.closest('[data-calib]');
+            if (calibBtn) {
+                store.params.calibMode = calibBtn.dataset.calib;
+                clearReconstruction();
+                syncUI();
+                const cm = FPM_CALIB_MODES[store.params.calibMode];
+                windowManager.showToast(`位置校准策略：${cm ? cm.label : store.params.calibMode}`);
                 return;
             }
 
@@ -533,7 +649,26 @@ export const FpmExperiment = {
                 else if (act === 'step-iter') { stopRunFPM(); executeOneIteration(); }
                 else if (act === 'instant-rec') instantReconstruct();
                 else if (act === 'clear-rec') clearReconstruction();
-                else if (act === 'cycle-amp') {
+                else if (act === 'preset-paper-err') {
+                    store.params.offsetXMm = 1.5;
+                    store.params.offsetYMm = -1.2;
+                    store.params.offsetThetaDeg = 3.0;
+                    store.params.ledJitterMm = 0.5;
+                    rebuildPhysics(true);
+                    windowManager.showToast('已注入论文典型偏差 (ΔX+1.5, ΔY-1.2, Δθ+3.0°, ±0.5mm)');
+                } else if (act === 'preset-zero-err') {
+                    store.params.offsetXMm = 0;
+                    store.params.offsetYMm = 0;
+                    store.params.offsetThetaDeg = 0;
+                    store.params.ledJitterMm = 0;
+                    rebuildPhysics(true);
+                    windowManager.showToast('已归零 LED 位置偏差（理想对准）');
+                } else if (act === 'cycle-spec') {
+                    store.view.specMode = store.view.specMode === 'spec' ? 'calib' : 'spec';
+                    syncUI();
+                    canvas2D.render(engine, store.runtime.metrics, store);
+                    scene3D.markTexturesDirty();
+                } else if (act === 'cycle-amp') {
                     const order = ['rec', 'split', 'gt'];
                     store.view.ampMode = order[(order.indexOf(store.view.ampMode) + 1) % order.length];
                     syncUI();
@@ -588,6 +723,18 @@ export const FpmExperiment = {
             } else if (target.id === 'slider-noise') {
                 store.params.noisePct = parseFloat(target.value);
                 rebuildPhysics(false);
+            } else if (target.id === 'slider-ox') {
+                store.params.offsetXMm = parseFloat(target.value);
+                rebuildPhysics(true);
+            } else if (target.id === 'slider-oy') {
+                store.params.offsetYMm = parseFloat(target.value);
+                rebuildPhysics(true);
+            } else if (target.id === 'slider-otheta') {
+                store.params.offsetThetaDeg = parseFloat(target.value);
+                rebuildPhysics(true);
+            } else if (target.id === 'slider-jitter') {
+                store.params.ledJitterMm = parseFloat(target.value);
+                rebuildPhysics(true);
             }
         };
 
@@ -647,7 +794,7 @@ export const FpmExperiment = {
         uiRoot.addEventListener('change', onChange);
         window.addEventListener('keydown', onKeyDown);
 
-        // 初始化物理引擎、3D 立式显微场景与洁净间 14" 笔记本实时屏幕
+        // 初始化物理引擎、经典无限远 3D 立式显微场景与洁净间 14" 笔记本实时屏幕
         engine.loadSample(store.params.sampleType);
         store.runtime.metrics = engine.buildSystemAndForward(store.params);
         rebuildLedMatrixDOM();
@@ -657,15 +804,16 @@ export const FpmExperiment = {
         scene3D.syncGeometry();
 
         stage.setLaptopFeed({
-            expName: '傅里叶叠层显微 (FPM)',
+            expName: '傅里叶叠层显微 (FPM / tcFPM)',
             panes: [
-                { title: '合成频谱', color: '#ff9f0a', canvas: canvas2D.specCanvas },
+                { title: '合成频谱 / 校准', color: '#ff9f0a', canvas: canvas2D.specCanvas },
                 { title: '重建振幅', color: '#0a84ff', canvas: canvas2D.ampCanvas },
                 { title: '定量相位', color: '#bf5af2', canvas: canvas2D.phaseCanvas }
             ],
             getStatus: () => {
                 const m = store.runtime.metrics || computeFpmMetrics(store.params);
-                return `NA_syn ${m.naSyn.toFixed(2)} (${m.gain.toFixed(1)}×) · Iter ${store.runtime.iterCount}/${store.params.maxIters}`;
+                const errMm = engine.calibState.posErrCurrentMm.toFixed(2);
+                return `NA_syn ${m.naSyn.toFixed(2)} · Δr ${errMm}mm · Iter ${store.runtime.iterCount}/${store.params.maxIters}`;
             }
         });
 
@@ -687,6 +835,7 @@ export const FpmExperiment = {
                 store.view.animatePhotons = prefs.animate;
                 store.view.showBeamGlow = prefs.showBeamGlow;
                 store.view.showLabels = prefs.showLabels;
+                store.view.specMode = 'spec';
                 store.view.ampMode = 'rec';
                 store.view.phaseMode = 'rec';
                 store.view.splitRatio = 0.5;

@@ -1,9 +1,10 @@
 /**
- * 傅里叶叠层显微 (FPM) 四联 2D 观测窗与收敛曲线渲染器 (FpmCanvas2DView)
- * 含：原始低分单帧、合成 k 空间拼图、高分重建振幅（支持可拖拽分屏对比）、定量相位/瞳像差、真实样本 3D 离屏纹理
+ * 傅里叶叠层显微 (FPM / tcFPM) 四联 2D 观测窗与收敛曲线渲染器 (FpmCanvas2DView)
+ * 含：原始低分单帧、合成 k 空间拼图 / LED 位置校准分布图 (Wei et al. Fig. 3b)、
+ *     高分重建振幅（支持可拖拽分屏对比）、定量相位/瞳像差、真实样本 3D 离屏纹理
  */
 import { WAVELENGTHS } from '../../core/catalog.js';
-import { FPM_N_HR, FPM_N_LR, FPM_FOV_UM } from './engine.js';
+import { FPM_N_HR, FPM_N_LR, TCFPM_STEP1_ITERS, TCFPM_STEP2_ITERS } from './engine.js';
 
 function phaseToRGB(rad) {
     const t = Math.max(0, Math.min(1, (rad + Math.PI) / (2 * Math.PI)));
@@ -39,7 +40,7 @@ export class FpmCanvas2DView {
         this.phaseCtx = phaseCanvas.getContext('2d');
         this.lossCtx = lossCanvas.getContext('2d');
 
-        // 专用于 3D 载玻片表面的真实样本离屏画布（不受分屏对比模式影响）
+        // 专用于 3D 载玻片表面的真实样本离屏画布
         this.sample3DCanvas = document.createElement('canvas');
         this.sample3DCanvas.width = FPM_N_HR;
         this.sample3DCanvas.height = FPM_N_HR;
@@ -118,50 +119,12 @@ export class FpmCanvas2DView {
         }
         this.lrCtx.putImageData(this._lrBuf, 0, 0);
 
-        // 2. 合成 k 空间频谱 + 子孔径拼图
-        const sD = this._specBuf.data;
-        const specLog = engine.specMagLog;
-        for (let i = 0; i < N * N; i++) {
-            const v = specLog[i];
-            const p = i * 4;
-            sD[p]     = Math.round(Math.min(255, v * (wl.r * 225 + 45)));
-            sD[p + 1] = Math.round(Math.min(255, v * (wl.g * 225 + 45)));
-            sD[p + 2] = Math.round(Math.min(255, v * (wl.b * 225 + 45)));
-            sD[p + 3] = 255;
+        // 2. 合成 k 空间频谱 或 LED 位置校准图 (Wei et al. Fig. 3b)
+        if (view.specMode === 'calib') {
+            this._renderLedCalibrationMap(engine, activeIdx);
+        } else {
+            this._renderSyntheticSpectrum(engine, metrics, wl, leds, activeLed, rPupil, runtime);
         }
-        this.specCtx.putImageData(this._specBuf, 0, 0);
-
-        const sCtx = this.specCtx;
-        sCtx.save();
-        const visCount = runtime.iterCount > 0 ? leds.length : runtime.scannedCount;
-        sCtx.lineWidth = 0.65;
-        for (let i = 0; i < Math.min(visCount, leds.length); i++) {
-            const ld = leds[i];
-            sCtx.strokeStyle = ld.isBrightfield ? 'rgba(100, 210, 255, 0.22)' : 'rgba(255, 159, 10, 0.16)';
-            sCtx.beginPath();
-            sCtx.arc(cHR + ld.du, cHR + ld.dv, rPupil, 0, Math.PI * 2);
-            sCtx.stroke();
-        }
-        const rSyn = Math.min(cHR - 1, (metrics.naSyn * FPM_FOV_UM) / metrics.wlUm);
-        sCtx.strokeStyle = 'rgba(191, 90, 242, 0.68)';
-        sCtx.lineWidth = 1.0;
-        sCtx.setLineDash([3, 2]);
-        sCtx.beginPath();
-        sCtx.arc(cHR, cHR, rSyn, 0, Math.PI * 2);
-        sCtx.stroke();
-
-        sCtx.strokeStyle = 'rgba(100, 210, 255, 0.85)';
-        sCtx.beginPath();
-        sCtx.arc(cHR, cHR, rPupil, 0, Math.PI * 2);
-        sCtx.stroke();
-        sCtx.setLineDash([]);
-
-        sCtx.strokeStyle = activeLed.isBrightfield ? '#30d158' : '#ff9f0a';
-        sCtx.lineWidth = 1.6;
-        sCtx.beginPath();
-        sCtx.arc(cHR + activeLed.du, cHR + activeLed.dv, rPupil, 0, Math.PI * 2);
-        sCtx.stroke();
-        sCtx.restore();
 
         // 3. 高分重建振幅 (重建 / 分屏对比 / 真值) & 3D 载玻片样本贴图
         const aD = this._ampBuf.data;
@@ -227,7 +190,7 @@ export class FpmCanvas2DView {
                     const vy = ((y - cHR) / cHR) * zoomR;
                     const sx = Math.round(cLR + ux);
                     const sy = Math.round(cLR + vy);
-                    if (sx >= 0 && sx < FPM_N_LR && sy >= 0 && sy < FPM_N_LR && engine.pupilMask[sy * FPM_N_LR + sx] > 0.5) {
+                    if (sx >= 0 && sx < FPM_N_LR && sy >= 0 && sy < FPM_N_LR && engine.pupilMask[sy * FPM_N_LR + sx] > 0.15) {
                         const idx = sy * FPM_N_LR + sx;
                         const ph = Math.atan2(engine.estPIm[idx], engine.estPRe[idx]);
                         const [r, g, b] = phaseToRGB(ph);
@@ -256,11 +219,154 @@ export class FpmCanvas2DView {
             this.phaseCtx.putImageData(this._phaseBuf, 0, 0);
         }
 
-        // 5. 收敛曲线 Sparkline
-        this._renderLoss(runtime.lossHistory, params.maxIters);
+        // 5. 对数收敛曲线 Sparkline（带 Step 1 / Step 2 分界线）
+        this._renderLoss(runtime.lossHistory, params.maxIters, params.calibMode);
     }
 
-    _renderLoss(hist, maxIters) {
+    _renderSyntheticSpectrum(engine, metrics, wl, leds, activeLed, rPupil, runtime) {
+        const N = FPM_N_HR;
+        const cHR = N >> 1;
+        const sD = this._specBuf.data;
+        const specLog = engine.specMagLog;
+        for (let i = 0; i < N * N; i++) {
+            const v = specLog[i];
+            const p = i * 4;
+            sD[p]     = Math.round(Math.min(255, v * (wl.r * 225 + 45)));
+            sD[p + 1] = Math.round(Math.min(255, v * (wl.g * 225 + 45)));
+            sD[p + 2] = Math.round(Math.min(255, v * (wl.b * 225 + 45)));
+            sD[p + 3] = 255;
+        }
+        this.specCtx.putImageData(this._specBuf, 0, 0);
+
+        const sCtx = this.specCtx;
+        sCtx.save();
+        const visCount = runtime.iterCount > 0 ? leds.length : runtime.scannedCount;
+        sCtx.lineWidth = 0.65;
+        for (let i = 0; i < Math.min(visCount, leds.length); i++) {
+            const ld = leds[i];
+            sCtx.strokeStyle = ld.isBrightfield ? 'rgba(100, 210, 255, 0.22)' : 'rgba(255, 159, 10, 0.16)';
+            sCtx.beginPath();
+            sCtx.arc(cHR + ld.estUCont, cHR + ld.estVCont, rPupil, 0, Math.PI * 2);
+            sCtx.stroke();
+        }
+        const fovUm = metrics.fovUm || 51.2;
+        const rSyn = Math.min(cHR - 1, (metrics.naSyn * fovUm) / metrics.wlUm);
+        sCtx.strokeStyle = 'rgba(191, 90, 242, 0.68)';
+        sCtx.lineWidth = 1.0;
+        sCtx.setLineDash([3, 2]);
+        sCtx.beginPath();
+        sCtx.arc(cHR, cHR, rSyn, 0, Math.PI * 2);
+        sCtx.stroke();
+
+        sCtx.strokeStyle = 'rgba(100, 210, 255, 0.85)';
+        sCtx.beginPath();
+        sCtx.arc(cHR, cHR, rPupil, 0, Math.PI * 2);
+        sCtx.stroke();
+        sCtx.setLineDash([]);
+
+        sCtx.strokeStyle = activeLed.isBrightfield ? '#30d158' : '#ff9f0a';
+        sCtx.lineWidth = 1.6;
+        sCtx.beginPath();
+        sCtx.arc(cHR + activeLed.estUCont, cHR + activeLed.estVCont, rPupil, 0, Math.PI * 2);
+        sCtx.stroke();
+        sCtx.restore();
+    }
+
+    /**
+     * 论文 Fig. 3b 风格 LED 位置校准图：理想标称 (白空心) vs 真实偏差 (红点) vs tcFPM 估计 (绿点)
+     */
+    _renderLedCalibrationMap(engine, activeIdx) {
+        const ctx = this.specCtx;
+        const N = FPM_N_HR;
+        const c = N / 2;
+        const leds = engine.leds;
+
+        ctx.fillStyle = '#070b12';
+        ctx.fillRect(0, 0, N, N);
+
+        // 背景十字光轴与参考刻度环
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.08)';
+        ctx.lineWidth = 0.8;
+        ctx.beginPath();
+        ctx.moveTo(0, c); ctx.lineTo(N, c);
+        ctx.moveTo(c, 0); ctx.lineTo(c, N);
+        ctx.stroke();
+
+        let maxCoord = 12;
+        for (let i = 0; i < leds.length; i++) {
+            const l = leds[i];
+            const m = Math.max(
+                Math.abs(l.idealXMm), Math.abs(l.idealYMm),
+                Math.abs(l.trueXMm), Math.abs(l.trueYMm),
+                Math.abs(l.estXMm), Math.abs(l.estYMm)
+            );
+            if (m > maxCoord) maxCoord = m;
+        }
+        const scale = (c - 12) / (maxCoord + 2.0);
+        const toPx = x => c + x * scale;
+
+        // 1. 误差连线（估计 -> 真实）
+        ctx.strokeStyle = 'rgba(255, 159, 10, 0.48)';
+        ctx.lineWidth = 0.8;
+        ctx.beginPath();
+        for (let i = 0; i < leds.length; i++) {
+            const l = leds[i];
+            ctx.moveTo(toPx(l.estXMm), toPx(l.estYMm));
+            ctx.lineTo(toPx(l.trueXMm), toPx(l.trueYMm));
+        }
+        ctx.stroke();
+
+        // 2. 理想标称位置（白虚圈）
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.30)';
+        ctx.lineWidth = 0.7;
+        for (let i = 0; i < leds.length; i++) {
+            const l = leds[i];
+            ctx.beginPath();
+            ctx.arc(toPx(l.idealXMm), toPx(l.idealYMm), 1.8, 0, Math.PI * 2);
+            ctx.stroke();
+        }
+
+        // 3. 真实物理位置（红色实心点）
+        ctx.fillStyle = '#ff453a';
+        for (let i = 0; i < leds.length; i++) {
+            const l = leds[i];
+            ctx.beginPath();
+            ctx.arc(toPx(l.trueXMm), toPx(l.trueYMm), 1.6, 0, Math.PI * 2);
+            ctx.fill();
+        }
+
+        // 4. 当前估计 / tcFPM 校准位置（绿色环点）
+        ctx.fillStyle = '#30d158';
+        for (let i = 0; i < leds.length; i++) {
+            const l = leds[i];
+            ctx.beginPath();
+            ctx.arc(toPx(l.estXMm), toPx(l.estYMm), 1.35, 0, Math.PI * 2);
+            ctx.fill();
+        }
+
+        // 5. 高亮当前选中 LED
+        const act = leds[activeIdx];
+        if (act) {
+            ctx.strokeStyle = '#64d2ff';
+            ctx.lineWidth = 1.2;
+            ctx.beginPath();
+            ctx.arc(toPx(act.trueXMm), toPx(act.trueYMm), 3.6, 0, Math.PI * 2);
+            ctx.stroke();
+        }
+
+        // 底部紧凑图例
+        ctx.fillStyle = 'rgba(0, 0, 0, 0.72)';
+        ctx.fillRect(2, N - 14, N - 4, 12);
+        ctx.font = 'bold 7.5px sans-serif';
+        ctx.fillStyle = 'rgba(255,255,255,0.65)';
+        ctx.fillText('○理想', 5, N - 5.5);
+        ctx.fillStyle = '#ff453a';
+        ctx.fillText('●真实', 42, N - 5.5);
+        ctx.fillStyle = '#30d158';
+        ctx.fillText('●校准', 79, N - 5.5);
+    }
+
+    _renderLoss(hist, maxIters, calibMode) {
         const ctx = this.lossCtx;
         const w = this.lossCanvas.width;
         const h = this.lossCanvas.height;
@@ -275,12 +381,31 @@ export class FpmCanvas2DView {
             return;
         }
 
-        // 对数坐标收敛曲线 (log10 RMSE)，清晰呈现 50–150 轮后期精细收敛趋势
+        const n = Math.max(maxIters, hist.length);
+
+        // tcFPM Step 1 / Step 2 阶段分界参考虚线
+        if (calibMode === 'global' || calibMode === 'tcfpm') {
+            ctx.save();
+            ctx.setLineDash([2, 2]);
+            ctx.lineWidth = 0.9;
+            const xS1 = 4 + (Math.min(n - 1, TCFPM_STEP1_ITERS) / Math.max(1, n - 1)) * (w - 8);
+            ctx.strokeStyle = 'rgba(100, 210, 255, 0.42)';
+            ctx.beginPath(); ctx.moveTo(xS1, 2); ctx.lineTo(xS1, h - 2); ctx.stroke();
+            if (calibMode === 'tcfpm') {
+                const s2End = TCFPM_STEP1_ITERS + 2 + TCFPM_STEP2_ITERS;
+                if (s2End < n) {
+                    const xS2 = 4 + (s2End / Math.max(1, n - 1)) * (w - 8);
+                    ctx.strokeStyle = 'rgba(48, 209, 88, 0.42)';
+                    ctx.beginPath(); ctx.moveTo(xS2, 2); ctx.lineTo(xS2, h - 2); ctx.stroke();
+                }
+            }
+            ctx.restore();
+        }
+
         const logVals = hist.map(v => Math.log10(Math.max(1e-4, v)));
         const maxLog = Math.max(-0.5, logVals[0] + 0.1);
         const minLog = Math.min(-2.8, Math.min(...logVals) - 0.15);
         const span = Math.max(0.5, maxLog - minLog);
-        const n = Math.max(maxIters, hist.length);
 
         ctx.beginPath();
         for (let i = 0; i < logVals.length; i++) {

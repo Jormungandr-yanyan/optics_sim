@@ -16,3 +16,5 @@
 - **实验插件 (Experiment)**：挂载于统一光学实验台上的独立仿真课题（如傅里叶叠层显微、4F 空间滤波、迈克尔逊干涉、衍射实验、数字全息），拥有独立的物理计算与浮动操控界面。
 - **傅里叶叠层显微 (Fourier Ptychographic Microscopy, FPM)**：结合低 NA 物镜大视场与多角度 LED 阵列倾斜照明的计算显微技术，通过在 k 空间迭代拼接重叠子孔径合成等效大数值孔径 $\text{NA}_{\text{syn}} = \text{NA}_{\text{obj}} + \text{NA}_{\text{illu}}$，同步恢复高分辨振幅、定量相位与物镜瞳函数像差。
 - **明场 / 暗场照明 (Brightfield / Darkfield, BF/DF)**：当照明数值孔径 $\text{NA}_{\text{illu}} \le \text{NA}_{\text{obj}}$ 时零级透射光进入物镜形成明场；当 $\text{NA}_{\text{illu}} > \text{NA}_{\text{obj}}$ 时零级光被物镜孔径截断，仅高频散射衍射光进入物镜形成暗场。
+- **无限远校正显微光路 (Infinity-Corrected Optical System, ∞)**：样本位于无限远物镜前焦面，出射光经物镜准直为平行光段进入对应焦距筒镜（如 Olympus UIS2 配 $f_{\text{TL}}=180\text{ mm}$、Nikon CFI60 配 $f_{\text{TL}}=200\text{ mm}$），并由筒镜聚焦至后焦面探测器，系统放大倍率满足 $M = f_{\text{TL}} / f_{\text{obj}}$。
+- **两步 LED 位置校准 (Two-Step LED Position Calibration, tcFPM)**：针对 FPM 中 LED 阵列的全局刚体安装偏移 $(\Delta X, \Delta Y, \Delta\theta)$ 与单颗灯珠独立焊接偏移 $(\Delta x_j, \Delta y_j)$，先在内环子集 $S_1$ 上最小化强度残差 $E_1$ 粗校全局位姿（Step 1），再在全阵列 $S_2$ 上联合更新物谱、复光瞳并逐颗精校单珠位置（Step 2）的鲁棒校准方法（Wei et al., *JBO* 2021）。

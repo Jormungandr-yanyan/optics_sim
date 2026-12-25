@@ -558,6 +558,14 @@ input[type="range"].ios-slider::-moz-range-thumb {
     align-items: center;
     justify-items: center;
 }
+.fpm-led-annular {
+    position: relative;
+    width: 158px;
+    height: 158px;
+    border-radius: 50%;
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    background: radial-gradient(circle at center, rgba(16, 48, 36, 0.45), rgba(8, 16, 14, 0.72));
+}
 .fpm-led-dot {
     width: 16px;
     height: 16px;
@@ -567,6 +575,19 @@ input[type="range"].ios-slider::-moz-range-thumb {
     cursor: pointer;
     transition: transform 0.12s ease, background 0.15s ease, box-shadow 0.15s ease, border-color 0.15s ease;
     padding: 0;
+}
+.fpm-led-dot.is-annular {
+    position: absolute;
+    transform: translate(-50%, -50%);
+    border-width: 1px;
+}
+.fpm-led-dot.is-annular:hover {
+    transform: translate(-50%, -50%) scale(1.38);
+    border-color: rgba(255, 255, 255, 0.65);
+    z-index: 3;
+}
+.fpm-led-dot.is-annular.is-active {
+    transform: translate(-50%, -50%) scale(1.42);
 }
 .fpm-led-dot:hover {
     transform: scale(1.22);

@@ -1,42 +1,38 @@
 /**
- * 傅里叶叠层显微 (FPM) 1:1 SI 米制 3D 立式显微光学平台 (FpmScene3D)
- * 严格位于 1500 × 600 mm 蜂窝隔振平台边界内（x ∈ [-0.750, +0.750], z ∈ [-0.300, +0.300]）：
- * - 垂直光轴：(x = 0.000 m, z = +0.025 m)
- * - XT66-500 立柱：(x = 0.000 m, z = -0.115 m, 高 500 mm)
- * - LED 阵列高度：Y_LED = Y_SAMPLE - mm(ledHeightMm) ∈ [75 mm, 145 mm]
- * - XY 精密载物台：Y_SAMPLE = 175 mm
- * - 无限远低倍率物镜：196 mm ~ 246 mm (EO Plan 2× / 4× / 10× + ISO 色环)
- * - 后焦面合成频谱环：Y_PUPIL = 278 mm
- * - 无限远校正筒镜：Y_TUBE = 342 mm
- * - 科研级 CMOS 相机 (FLIR IMX264)：Y_CMOS = 438 mm（机身顶高 495 mm）
- * - STM32 同步控制盒：(-0.280 m, 0.000 m, +0.040 m)
+ * 傅里叶叠层显微 (FPM / tcFPM) 1:1 SI 米制经典无限远立式显微光学平台 (FpmScene3D)
+ * 严格遵循 AGENTS.md 规范，全部器件位于 1500 × 600 mm 蜂窝隔振平台边界内（x ∈ [-0.750, +0.750], z ∈ [-0.300, +0.300]）：
+ * - 经典无限远显微光路 (M = f_TL / f_obj)：
+ *     1. 底部可编程 LED 阵列（环形 69 颗 MP-1616 圆盘 PCB 或 7×7 / 9×9 矩形 PCB），实时呈现全局偏移 (ΔX, ΔY, Δθ) 与参考光轴准星
+ *     2. XY 精密载物台 (Thorlabs XYFM1/M)：Y_SAMPLE = 140 mm
+ *     3. 无限远校正物镜 (Olympus PLN2X / Thorlabs RMS4X / Nikon CFI Plan Fluor 10×)：1:1 真实齐焦距与工作距
+ *     4. 无限远平行光段 (∞) + 后焦面合成频谱全息环 (Y_PUPIL = 252 mm)：严格平行准直光线
+ *     5. 对应标准焦距无限远筒镜 (Y_TUBE = 312 mm)：Olympus UIS2 配 Thorlabs TTL180-A (f=180mm)，Nikon CFI60 配 Thorlabs ITL200 (f=200mm)
+ *     6. FLIR Blackfly S IMX264 CMOS 相机：严格位于筒镜 1:1 后焦面 Y_CMOS = Y_TUBE + f_TL (492 mm / 512 mm)
+ * - 立柱导轨：Thorlabs XT66-750（66 × 66 × 590 mm）+ 60 mm 四杆精密不锈钢笼式光路
  */
 import { BENCH_METRICS, WAVELENGTHS, mm } from '../../core/catalog.js';
 import { disposeObject } from '../../engine/lab-stage.js';
 import { createLabelSprite } from '../../engine/textures.js';
-import { FPM_OBJECTIVES } from './engine.js';
+import { FPM_OBJECTIVES, FPM_LED_LAYOUTS } from './engine.js';
 
 export const FPM_FOCUS_LABELS = Object.freeze({
     table:      '隔振平台',
     column:     'XT66 立式机架',
     led:        '可编程 LED 阵列',
     sample:     'XY 精密载物台',
-    objective:  '低倍率显微物镜',
-    tubelens:   '无限远筒镜 ITL200',
+    objective:  '无限远显微物镜',
+    tubelens:   '匹配无限远筒镜',
     cmos:       'FLIR CMOS 相机',
-    controller: 'STM32 同步控制器'
+    controller: '同步控制器'
 });
 
 const X_AXIS    = 0.000;
 const Z_AXIS    = mm(25);
 const COLUMN_Z  = mm(-115);
 
-const Y_SAMPLE  = mm(175);
-const Y_OBJ_TIP = mm(196);
-const Y_OBJ_TOP = mm(246);
-const Y_PUPIL   = mm(278);
-const Y_TUBE    = mm(342);
-const Y_CMOS    = mm(438);
+const Y_SAMPLE  = mm(140);
+const Y_PUPIL   = mm(252);
+const Y_TUBE    = mm(312);
 
 const CTRL_X    = mm(-280);
 const CTRL_Z    = mm(40);
@@ -68,7 +64,7 @@ export class FpmScene3D {
         this.engine = engine;
 
         this.ledArrayGroup = null;
-        this.objectiveGroup = null;
+        this.opticalHeadGroup = null; // 动态包含：无限远物镜 + 60mm 笼式杆 + 匹配筒镜 + 对应焦距 f_TL 处 CMOS 相机
         this.ribbonCableMesh = null;
         this.raysGroup = null;
         this.beamGlowGroup = null;
@@ -86,8 +82,24 @@ export class FpmScene3D {
         this._onTickExternal = null;
     }
 
+    getObjectiveSpec() {
+        return FPM_OBJECTIVES[this.store.params.objectiveKey] || FPM_OBJECTIVES['4x'];
+    }
+
     getLedPlaneY() {
-        return Math.max(mm(55), Y_SAMPLE - mm(this.store.params.ledHeightMm));
+        return Math.max(mm(34), Y_SAMPLE - mm(this.store.params.ledHeightMm));
+    }
+
+    getOpticalElevationMetrics() {
+        const obj = this.getObjectiveSpec();
+        const slideTopY = Y_SAMPLE + mm(8.4);
+        const visualWdMm = Math.max(9.5, obj.wdMm);
+        const yObjTip = slideTopY + mm(visualWdMm);
+        const objLen = mm(Math.min(54, Math.max(38, obj.parfocalMm * 0.88)));
+        const yObjTop = yObjTip + objLen;
+        const yTube = Y_TUBE;
+        const yCmos = yTube + mm(obj.tubeLensFocalMm); // 严格 1:1 SI 匹配筒镜焦距 f_TL (180 mm 或 200 mm)
+        return { obj, slideTopY, yObjTip, yObjTop, yTube, yCmos };
     }
 
     mount(onTickExternal) {
@@ -97,16 +109,14 @@ export class FpmScene3D {
         this._onTickExternal = onTickExternal || null;
 
         const wl = WAVELENGTHS[this.store.params.wavelength] || WAVELENGTHS.green;
-        // 短距平方反比 LED 局部散射补光（避免在暗室 0% 下把不锈钢台面照出过亮反光斑）
-        this.ledPointLight = new THREE.PointLight(wl.hex, 0.35, 0.34, 2);
+        this.ledPointLight = new THREE.PointLight(wl.hex, 0.35, 0.36, 2);
         this.ledPointLight.position.set(X_AXIS, this.getLedPlaneY() + mm(18), Z_AXIS);
         root.add(this.ledPointLight);
 
-        root.add(this._createColumnAndCage());
+        root.add(this._createColumn());
         root.add(this._createControllerBox());
         root.add(this._createSampleStage());
-        root.add(this._createPupilAndTubeLens());
-        root.add(this._createCmosCamera());
+        root.add(this._createPupilRing());
 
         this.raysGroup = new THREE.Group();
         root.add(this.raysGroup);
@@ -123,7 +133,7 @@ export class FpmScene3D {
         });
     }
 
-    _createColumnAndCage() {
+    _createColumn() {
         const THREE = window.THREE;
         const { TABLE_TOP_Y } = BENCH_METRICS;
         const group = new THREE.Group();
@@ -149,13 +159,13 @@ export class FpmScene3D {
             group.add(bolt);
         });
 
-        // 2. XT66-500 垂直光学立柱 (66 × 485 × 66 mm)
-        const colH = mm(485);
+        // 2. Thorlabs XT66-750 垂直光学立柱 (66 × 580 × 66 mm，完整容纳 1:1 f_TL=200mm 无限远成像光路)
+        const colH = mm(580);
         const col = new THREE.Mesh(new THREE.BoxGeometry(mm(66), colH, mm(66)), blackMat);
         col.position.set(X_AXIS, TABLE_TOP_Y + baseH + colH / 2, COLUMN_Z);
         group.add(col);
 
-        // 立柱前侧毫米刻度尺
+        // 立柱前侧毫米刻度尺（受光 MeshStandardMaterial，暗室不自发泛白）
         const sc = document.createElement('canvas');
         sc.width = 64; sc.height = 512;
         const sctx = sc.getContext('2d');
@@ -168,7 +178,7 @@ export class FpmScene3D {
         }
         const scaleTex = new THREE.CanvasTexture(sc);
         scaleTex.wrapT = THREE.RepeatWrapping;
-        scaleTex.repeat.set(1, 4);
+        scaleTex.repeat.set(1, 5);
         const strip = new THREE.Mesh(
             new THREE.PlaneGeometry(mm(12), colH - mm(18)),
             new THREE.MeshStandardMaterial({ map: scaleTex, roughness: 0.45, metalness: 0.25 })
@@ -176,22 +186,10 @@ export class FpmScene3D {
         strip.position.set(X_AXIS + mm(20), TABLE_TOP_Y + baseH + colH / 2, COLUMN_Z + mm(33.4));
         group.add(strip);
 
-        // 左右加强肋板
         [-mm(36), mm(36)].forEach(sx => {
             const gusset = new THREE.Mesh(new THREE.BoxGeometry(mm(8), mm(96), mm(68)), darkMat);
             gusset.position.set(X_AXIS + sx, TABLE_TOP_Y + baseH + mm(48), COLUMN_Z + mm(32));
             group.add(gusset);
-        });
-
-        // 3. 30mm 四杆精密不锈钢笼式支撑杆（连接物镜座 → 筒镜 → CMOS）
-        const cageStart = Y_OBJ_TOP - mm(6);
-        const cageEnd = Y_CMOS - mm(4);
-        const cageLen = cageEnd - cageStart;
-        const cageR = mm(30); // 60mm 笼式间距，视野通透无遮挡
-        [[-cageR, -cageR], [-cageR, cageR], [cageR, -cageR], [cageR, cageR]].forEach(([rx, rz]) => {
-            const rod = new THREE.Mesh(new THREE.CylinderGeometry(mm(3.0), mm(3.0), cageLen, 14), steelMat);
-            rod.position.set(X_AXIS + rx, (cageStart + cageEnd) / 2, Z_AXIS + rz);
-            group.add(rod);
         });
 
         return group;
@@ -222,12 +220,12 @@ export class FpmScene3D {
         const octx = oc.getContext('2d');
         octx.fillStyle = '#050b14'; octx.fillRect(0, 0, 256, 96);
         octx.strokeStyle = '#0a84ff'; octx.lineWidth = 3; octx.strokeRect(3, 3, 250, 90);
-        octx.fillStyle = '#30d158'; octx.font = 'bold 20px monospace';
-        octx.fillText('STM32 FPM-SYNC', 14, 34);
-        octx.fillStyle = '#64d2ff'; octx.font = '15px monospace';
-        octx.fillText('LED MATRIX + TRIG', 14, 62);
+        octx.fillStyle = '#30d158'; octx.font = 'bold 19px monospace';
+        octx.fillText('tcFPM SYNC-MCU', 14, 34);
+        octx.fillStyle = '#64d2ff'; octx.font = '14px monospace';
+        octx.fillText('ANNULAR 69 / MATRIX', 14, 60);
         octx.fillStyle = '#94a3b8'; octx.font = '13px monospace';
-        octx.fillText('ISO-6 · 16-BIT DAQ', 14, 82);
+        octx.fillText('INF-OPTICS · TRIG', 14, 82);
 
         const oledTex = new THREE.CanvasTexture(oc);
         const oled = new THREE.Mesh(
@@ -302,7 +300,6 @@ export class FpmScene3D {
         carriage.position.set(X_AXIS, Y_SAMPLE, COLUMN_Z);
         group.add(carriage);
 
-        // X / Z 双向千分尺微分筒
         const xSleeve = new THREE.Mesh(new THREE.CylinderGeometry(mm(4.0), mm(4.0), mm(18), 16), steelMat);
         xSleeve.rotation.z = Math.PI / 2; xSleeve.position.set(X_AXIS + stageOuter / 2 + mm(9), Y_SAMPLE, Z_AXIS + mm(16)); group.add(xSleeve);
         const xThimble = new THREE.Mesh(new THREE.CylinderGeometry(mm(5.4), mm(5.4), mm(20), 20), blackMat);
@@ -317,7 +314,6 @@ export class FpmScene3D {
         const zRatchet = new THREE.Mesh(new THREE.CylinderGeometry(mm(3.4), mm(3.4), mm(7), 14), brassMat);
         zRatchet.rotation.x = Math.PI / 2; zRatchet.position.set(X_AXIS - mm(18), Y_SAMPLE, Z_AXIS + stageOuter / 2 + mm(39)); group.add(zRatchet);
 
-        // 标准 75 × 25 mm 载玻片 + 压片 + 中心真实样本贴图
         const slideMat = new THREE.MeshPhysicalMaterial({
             color: 0xbae6fd, transparent: true, opacity: 0.30, roughness: 0.08, metalness: 0.05
         });
@@ -358,95 +354,179 @@ export class FpmScene3D {
         return group;
     }
 
-    _createPupilAndTubeLens() {
+    _createPupilRing() {
         const THREE = window.THREE;
         const group = new THREE.Group();
 
-        const blackMat = new THREE.MeshStandardMaterial({ color: 0x151a24, metalness: 0.65, roughness: 0.34 });
-        const glassMat = new THREE.MeshPhysicalMaterial({
-            color: 0x67e8f9, transparent: true, opacity: 0.36, roughness: 0.05, metalness: 0.08, side: THREE.DoubleSide
-        });
-
-        // 1. 后焦面合成频谱实时全息透视环 (Y_PUPIL)
         this.texSpectrum3D = new THREE.CanvasTexture(this.canvases.specCanvas);
         this.texSpectrum3D.minFilter = THREE.LinearFilter;
         this.texSpectrum3D.magFilter = THREE.NearestFilter;
 
         const specDisc = new THREE.Mesh(
-            new THREE.CircleGeometry(mm(22), 36),
-            new THREE.MeshBasicMaterial({ map: this.texSpectrum3D, transparent: true, opacity: 0.88, side: THREE.DoubleSide })
+            new THREE.CircleGeometry(mm(20), 36),
+            new THREE.MeshBasicMaterial({ map: this.texSpectrum3D, transparent: true, opacity: 0.86, side: THREE.DoubleSide })
         );
         specDisc.rotation.x = -Math.PI / 2;
         specDisc.position.set(X_AXIS, Y_PUPIL, Z_AXIS);
         group.add(specDisc);
 
         const pupilRing = new THREE.Mesh(
-            new THREE.TorusGeometry(mm(22.6), mm(0.9), 10, 40),
+            new THREE.TorusGeometry(mm(20.6), mm(0.85), 10, 40),
             new THREE.MeshStandardMaterial({ color: 0x38bdf8, metalness: 0.65, roughness: 0.30 })
         );
         pupilRing.rotation.x = Math.PI / 2;
         pupilRing.position.set(X_AXIS, Y_PUPIL, Z_AXIS);
         group.add(pupilRing);
 
-        // 2. ITL200 无限远筒镜 (Y_TUBE)
-        const plateW = mm(76);
-        const plate = new THREE.Mesh(new THREE.BoxGeometry(plateW, mm(12), plateW), blackMat);
-        plate.position.set(X_AXIS, Y_TUBE, Z_AXIS);
-        group.add(plate);
-
-        const barrel = new THREE.Mesh(new THREE.CylinderGeometry(mm(27), mm(27), mm(22), 32, 1, true), blackMat);
-        barrel.position.set(X_AXIS, Y_TUBE, Z_AXIS);
-        group.add(barrel);
-
-        const lensGeo = new THREE.SphereGeometry(mm(23), 32, 24);
-        lensGeo.scale(1, 0.22, 1);
-        const lens = new THREE.Mesh(lensGeo, glassMat);
-        lens.position.set(X_AXIS, Y_TUBE, Z_AXIS);
-        group.add(lens);
-
-        const armSpan = (Z_AXIS - plateW / 2) - COLUMN_Z;
-        const arm = new THREE.Mesh(new THREE.BoxGeometry(mm(42), mm(11), Math.max(mm(20), armSpan + mm(10))), blackMat);
-        arm.position.set(X_AXIS, Y_TUBE, COLUMN_Z + armSpan / 2);
-        group.add(arm);
-
-        const carriage = new THREE.Mesh(new THREE.BoxGeometry(mm(78), mm(28), mm(76)), blackMat);
-        carriage.position.set(X_AXIS, Y_TUBE, COLUMN_Z);
-        group.add(carriage);
-
-        const lbl = createLabelSprite('筒镜 ITL200', 'rgba(100, 210, 255, 0.65)', this.store.view.showLabels);
-        lbl.position.set(X_AXIS + mm(72), Y_TUBE, Z_AXIS);
+        const lbl = createLabelSprite('无限远平行光段 (∞)', 'rgba(56, 189, 248, 0.62)', this.store.view.showLabels);
+        lbl.position.set(X_AXIS - mm(82), (Y_PUPIL + Y_TUBE) * 0.5, Z_AXIS);
         group.add(lbl);
         this.staticLabels.push(lbl);
 
         return group;
     }
 
-    _createCmosCamera() {
+    /**
+     * 构建动态经典无限远光学头部：无限远物镜 + 60mm 四杆笼式光路 + 对应标准焦距筒镜 + 位于 f_TL 处的 CMOS 相机
+     */
+    _createOpticalHeadAssembly() {
         const THREE = window.THREE;
         const { TABLE_TOP_Y } = BENCH_METRICS;
         const group = new THREE.Group();
+        const { obj, yObjTip, yObjTop, yTube, yCmos } = this.getOpticalElevationMetrics();
 
-        const blackMat = new THREE.MeshStandardMaterial({ color: 0x151a24, metalness: 0.66, roughness: 0.34 });
-        const bodyMat  = new THREE.MeshStandardMaterial({ color: 0x1e293b, metalness: 0.68, roughness: 0.32 });
+        const blackMat  = new THREE.MeshStandardMaterial({ color: 0x151a24, metalness: 0.68, roughness: 0.30 });
+        const bodyMat   = new THREE.MeshStandardMaterial({ color: 0x1e293b, metalness: 0.68, roughness: 0.32 });
+        const chromeMat = new THREE.MeshStandardMaterial({ color: 0xdbeafe, metalness: 0.92, roughness: 0.16 });
+        const steelMat  = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, metalness: 0.94, roughness: 0.16 });
+        const ringMat   = new THREE.MeshStandardMaterial({ color: obj.ringColor, metalness: 0.25, roughness: 0.38 });
+        const glassMat  = new THREE.MeshPhysicalMaterial({
+            color: 0x67e8f9, transparent: true, opacity: 0.40, roughness: 0.05, metalness: 0.08, side: THREE.DoubleSide
+        });
 
-        // 顶笼安装板与立柱滑块
         const plateW = mm(76);
+        const armSpan = (Z_AXIS - plateW / 2) - COLUMN_Z;
+
+        // 1. 无限远校正物镜安装板、立柱滑块、调焦手轮与阶梯物镜筒
+        const objLen = yObjTop - yObjTip;
+        const objPlate = new THREE.Mesh(new THREE.BoxGeometry(plateW, mm(10), plateW), blackMat);
+        objPlate.position.set(X_AXIS, yObjTop, Z_AXIS);
+        group.add(objPlate);
+
+        const objArm = new THREE.Mesh(new THREE.BoxGeometry(mm(44), mm(12), Math.max(mm(20), armSpan + mm(10))), blackMat);
+        objArm.position.set(X_AXIS, yObjTop, COLUMN_Z + armSpan / 2);
+        group.add(objArm);
+
+        const objCarriage = new THREE.Mesh(new THREE.BoxGeometry(mm(78), mm(32), mm(76)), blackMat);
+        objCarriage.position.set(X_AXIS, yObjTop, COLUMN_Z);
+        group.add(objCarriage);
+
+        const focusKnob = new THREE.Mesh(new THREE.CylinderGeometry(mm(11), mm(11), mm(12), 24), chromeMat);
+        focusKnob.rotation.z = Math.PI / 2;
+        focusKnob.position.set(X_AXIS + mm(45), yObjTop, COLUMN_Z);
+        group.add(focusKnob);
+
+        const upperBarrel = new THREE.Mesh(new THREE.CylinderGeometry(mm(17.5), mm(17.5), objLen * 0.52, 32), chromeMat);
+        upperBarrel.position.set(X_AXIS, yObjTop - mm(5) - objLen * 0.26, Z_AXIS);
+        group.add(upperBarrel);
+
+        const colorBand = new THREE.Mesh(new THREE.CylinderGeometry(mm(18.1), mm(18.1), mm(4.2), 32), ringMat);
+        colorBand.position.set(X_AXIS, yObjTop - mm(5) - objLen * 0.34, Z_AXIS);
+        group.add(colorBand);
+
+        const taper = new THREE.Mesh(new THREE.CylinderGeometry(mm(16.0), mm(10.5), objLen * 0.42, 32), blackMat);
+        taper.position.set(X_AXIS, yObjTip + objLen * 0.21, Z_AXIS);
+        group.add(taper);
+
+        const frontLens = new THREE.Mesh(new THREE.CylinderGeometry(mm(7.8), mm(7.8), mm(1.8), 24), glassMat);
+        frontLens.position.set(X_AXIS, yObjTip + mm(0.5), Z_AXIS);
+        group.add(frontLens);
+
+        const objLbl = createLabelSprite(`无限远物镜 ${obj.label} (f=${obj.fObjMm}mm)`, 'rgba(100, 210, 255, 0.78)', this.store.view.showLabels);
+        objLbl.position.set(X_AXIS + mm(84), (yObjTop + yObjTip) * 0.5, Z_AXIS);
+        group.add(objLbl);
+        this.dynamicLabels.push(objLbl);
+
+        // 2. 60 mm 四杆精密不锈钢笼式支撑杆（贯通物镜座 -> 匹配筒镜 -> 1:1 焦距处 CMOS）
+        const cageStart = yObjTop - mm(4);
+        const cageEnd = yCmos - mm(4);
+        const cageLen = cageEnd - cageStart;
+        const cageR = mm(30);
+        [[-cageR, -cageR], [-cageR, cageR], [cageR, -cageR], [cageR, cageR]].forEach(([rx, rz]) => {
+            const rod = new THREE.Mesh(new THREE.CylinderGeometry(mm(3.0), mm(3.0), cageLen, 14), steelMat);
+            rod.position.set(X_AXIS + rx, (cageStart + cageEnd) / 2, Z_AXIS + rz);
+            group.add(rod);
+        });
+
+        // 3. 对应标准焦距无限远筒镜 (TTL180-A f=180mm / ITL200 f=200mm)
+        const tubePlate = new THREE.Mesh(new THREE.BoxGeometry(plateW, mm(12), plateW), blackMat);
+        tubePlate.position.set(X_AXIS, yTube, Z_AXIS);
+        group.add(tubePlate);
+
+        const tubeBarrel = new THREE.Mesh(new THREE.CylinderGeometry(mm(27), mm(27), mm(22), 32, 1, true), blackMat);
+        tubeBarrel.position.set(X_AXIS, yTube, Z_AXIS);
+        group.add(tubeBarrel);
+
+        const tubeAccent = new THREE.Mesh(
+            new THREE.TorusGeometry(mm(27.3), mm(1.1), 10, 36),
+            new THREE.MeshStandardMaterial({ color: obj.tubeLensFocalMm === 200 ? 0xf59e0b : 0x0ea5e9, metalness: 0.7, roughness: 0.25 })
+        );
+        tubeAccent.rotation.x = Math.PI / 2;
+        tubeAccent.position.set(X_AXIS, yTube, Z_AXIS);
+        group.add(tubeAccent);
+
+        const lensGeo = new THREE.SphereGeometry(mm(23), 32, 24);
+        lensGeo.scale(1, 0.22, 1);
+        const lens = new THREE.Mesh(lensGeo, glassMat);
+        lens.position.set(X_AXIS, yTube, Z_AXIS);
+        group.add(lens);
+
+        const tubeArm = new THREE.Mesh(new THREE.BoxGeometry(mm(42), mm(11), Math.max(mm(20), armSpan + mm(10))), blackMat);
+        tubeArm.position.set(X_AXIS, yTube, COLUMN_Z + armSpan / 2);
+        group.add(tubeArm);
+
+        const tubeCarriage = new THREE.Mesh(new THREE.BoxGeometry(mm(78), mm(28), mm(76)), blackMat);
+        tubeCarriage.position.set(X_AXIS, yTube, COLUMN_Z);
+        group.add(tubeCarriage);
+
+        const tubeLbl = createLabelSprite(`筒镜 ${obj.tubeLensShort}`, 'rgba(100, 210, 255, 0.72)', this.store.view.showLabels);
+        tubeLbl.position.set(X_AXIS + mm(86), yTube, Z_AXIS);
+        group.add(tubeLbl);
+        this.dynamicLabels.push(tubeLbl);
+
+        // 4. 筒镜后焦距 f_TL 1:1 尺寸标尺线 (Y_TUBE -> Y_CMOS)
+        const dimX = X_AXIS + mm(44);
+        const dimMat = new THREE.LineBasicMaterial({ color: 0x64d2ff, transparent: true, opacity: 0.45 });
+        group.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints([
+            new THREE.Vector3(dimX, yTube, Z_AXIS),
+            new THREE.Vector3(dimX, yCmos, Z_AXIS)
+        ]), dimMat));
+        [yTube, yCmos].forEach(yy => {
+            group.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints([
+                new THREE.Vector3(dimX - mm(4), yy, Z_AXIS),
+                new THREE.Vector3(dimX + mm(4), yy, Z_AXIS)
+            ]), dimMat));
+        });
+        const fLbl = createLabelSprite(`f_TL = ${obj.tubeLensFocalMm} mm`, 'rgba(100, 210, 255, 0.58)', this.store.view.showLabels);
+        fLbl.position.set(dimX + mm(42), (yTube + yCmos) * 0.5, Z_AXIS);
+        group.add(fLbl);
+        this.dynamicLabels.push(fLbl);
+
+        // 5. FLIR Blackfly S IMX264 科研工业相机（严格定位于筒镜后焦面 Y_CMOS）
         const topPlate = new THREE.Mesh(new THREE.BoxGeometry(plateW, mm(10), plateW), blackMat);
-        topPlate.position.set(X_AXIS, Y_CMOS - mm(8), Z_AXIS);
+        topPlate.position.set(X_AXIS, yCmos - mm(8), Z_AXIS);
         group.add(topPlate);
 
-        const armSpan = (Z_AXIS - plateW / 2) - COLUMN_Z;
-        const arm = new THREE.Mesh(new THREE.BoxGeometry(mm(42), mm(10), Math.max(mm(20), armSpan + mm(10))), blackMat);
-        arm.position.set(X_AXIS, Y_CMOS - mm(8), COLUMN_Z + armSpan / 2);
-        group.add(arm);
+        const cmosArm = new THREE.Mesh(new THREE.BoxGeometry(mm(42), mm(10), Math.max(mm(20), armSpan + mm(10))), blackMat);
+        cmosArm.position.set(X_AXIS, yCmos - mm(8), COLUMN_Z + armSpan / 2);
+        group.add(cmosArm);
 
-        const carriage = new THREE.Mesh(new THREE.BoxGeometry(mm(78), mm(26), mm(76)), blackMat);
-        carriage.position.set(X_AXIS, Y_CMOS - mm(8), COLUMN_Z);
-        group.add(carriage);
+        const cmosCarriage = new THREE.Mesh(new THREE.BoxGeometry(mm(78), mm(26), mm(76)), blackMat);
+        cmosCarriage.position.set(X_AXIS, yCmos - mm(8), COLUMN_Z);
+        group.add(cmosCarriage);
 
-        // C-Mount 法兰圈 + 像面紫环 + 向下朝向光路的实时硅芯片
         const flange = new THREE.Mesh(new THREE.CylinderGeometry(mm(16), mm(16), mm(12), 28), blackMat);
-        flange.position.set(X_AXIS, Y_CMOS, Z_AXIS);
+        flange.position.set(X_AXIS, yCmos, Z_AXIS);
         group.add(flange);
 
         const focalRing = new THREE.Mesh(
@@ -454,48 +534,47 @@ export class FpmScene3D {
             new THREE.MeshStandardMaterial({ color: 0xbf5af2, metalness: 0.65, roughness: 0.30 })
         );
         focalRing.rotation.x = Math.PI / 2;
-        focalRing.position.set(X_AXIS, Y_CMOS - mm(2), Z_AXIS);
+        focalRing.position.set(X_AXIS, yCmos - mm(2), Z_AXIS);
         group.add(focalRing);
 
-        this.texCmos = new THREE.CanvasTexture(this.canvases.lrCanvas);
-        this.texCmos.minFilter = THREE.LinearFilter;
-        this.texCmos.magFilter = THREE.NearestFilter;
-
+        if (!this.texCmos) {
+            this.texCmos = new THREE.CanvasTexture(this.canvases.lrCanvas);
+            this.texCmos.minFilter = THREE.LinearFilter;
+            this.texCmos.magFilter = THREE.NearestFilter;
+        }
         const die = new THREE.Mesh(
             new THREE.PlaneGeometry(mm(22), mm(22)),
             new THREE.MeshBasicMaterial({ map: this.texCmos, side: THREE.DoubleSide })
         );
         die.rotation.x = Math.PI / 2;
-        die.position.set(X_AXIS, Y_CMOS - mm(3.2), Z_AXIS);
+        die.position.set(X_AXIS, yCmos - mm(3.2), Z_AXIS);
         group.add(die);
 
-        // FLIR Blackfly S IMX264 科研工业机身 (46 × 48 × 46 mm 比例可视化强化)
-        const bodyH = mm(48);
-        const bodyW = mm(46);
+        const bodyH = mm(46);
+        const bodyW = mm(44);
         const camBody = new THREE.Mesh(new THREE.BoxGeometry(bodyW, bodyH, bodyW), bodyMat);
-        camBody.position.set(X_AXIS, Y_CMOS + mm(6) + bodyH / 2, Z_AXIS);
+        camBody.position.set(X_AXIS, yCmos + mm(6) + bodyH / 2, Z_AXIS);
         group.add(camBody);
 
         const statusLed = new THREE.Mesh(
             new THREE.SphereGeometry(mm(2.2), 10, 10),
             new THREE.MeshStandardMaterial({ color: 0x14532d, emissive: 0x30d158, emissiveIntensity: 0.68, roughness: 0.25 })
         );
-        statusLed.position.set(X_AXIS + mm(15), Y_CMOS + mm(42), Z_AXIS + bodyW / 2 + mm(0.6));
+        statusLed.position.set(X_AXIS + mm(14), yCmos + mm(40), Z_AXIS + bodyW / 2 + mm(0.6));
         group.add(statusLed);
 
         const usbPlug = new THREE.Mesh(
             new THREE.BoxGeometry(mm(11), mm(10), mm(9)),
             new THREE.MeshStandardMaterial({ color: 0x1d4ed8, roughness: 0.45 })
         );
-        usbPlug.position.set(X_AXIS + mm(8), Y_CMOS + mm(6) + bodyH + mm(4), Z_AXIS - mm(8));
+        usbPlug.position.set(X_AXIS + mm(8), yCmos + mm(6) + bodyH + mm(4), Z_AXIS - mm(8));
         group.add(usbPlug);
 
-        // 蓝色 USB 3.0 线缆沿立柱后侧自然落至光学平台内
         const usbCurve = new THREE.CatmullRomCurve3([
-            new THREE.Vector3(X_AXIS + mm(8), Y_CMOS + mm(6) + bodyH + mm(9), Z_AXIS - mm(8)),
-            new THREE.Vector3(X_AXIS + mm(52), Y_CMOS + mm(56), COLUMN_Z - mm(22)),
-            new THREE.Vector3(X_AXIS + mm(92), mm(260), COLUMN_Z - mm(58)),
-            new THREE.Vector3(X_AXIS + mm(138), mm(52), COLUMN_Z - mm(78)),
+            new THREE.Vector3(X_AXIS + mm(8), yCmos + mm(6) + bodyH + mm(9), Z_AXIS - mm(8)),
+            new THREE.Vector3(X_AXIS + mm(56), yCmos + mm(52), COLUMN_Z - mm(22)),
+            new THREE.Vector3(X_AXIS + mm(94), mm(280), COLUMN_Z - mm(58)),
+            new THREE.Vector3(X_AXIS + mm(140), mm(52), COLUMN_Z - mm(78)),
             new THREE.Vector3(X_AXIS + mm(240), TABLE_TOP_Y + mm(4), mm(-205))
         ]);
         const usbCable = new THREE.Mesh(
@@ -504,10 +583,10 @@ export class FpmScene3D {
         );
         group.add(usbCable);
 
-        const lbl = createLabelSprite('FLIR CMOS', 'rgba(191, 90, 242, 0.78)', this.store.view.showLabels);
-        lbl.position.set(X_AXIS + mm(66), Y_CMOS + mm(32), Z_AXIS);
-        group.add(lbl);
-        this.staticLabels.push(lbl);
+        const cmosLbl = createLabelSprite('FLIR CMOS (像面)', 'rgba(191, 90, 242, 0.78)', this.store.view.showLabels);
+        cmosLbl.position.set(X_AXIS + mm(72), yCmos + mm(28), Z_AXIS);
+        group.add(cmosLbl);
+        this.dynamicLabels.push(cmosLbl);
 
         return group;
     }
@@ -517,10 +596,10 @@ export class FpmScene3D {
         const group = new THREE.Group();
         this.ledEmissiveMats = [];
 
-        const grid = this.store.params.ledGrid;
-        const pitchM = mm(this.store.params.ledPitchMm);
-        const activeSpan = (grid - 1) * pitchM;
-        const pcbSize = Math.max(mm(58), activeSpan + mm(24));
+        const params = this.store.params;
+        const layout = FPM_LED_LAYOUTS[params.ledLayout] || FPM_LED_LAYOUTS.annular69;
+        const isAnnular = layout.id === 'annular69';
+        const pitchM = mm(params.ledPitchMm);
 
         const blackMat  = new THREE.MeshStandardMaterial({ color: 0x151a24, metalness: 0.65, roughness: 0.35 });
         const pcbMat    = new THREE.MeshStandardMaterial({ color: 0x0d2b1f, metalness: 0.25, roughness: 0.55 });
@@ -528,49 +607,126 @@ export class FpmScene3D {
         const smdMat    = new THREE.MeshStandardMaterial({ color: 0xf1f5f9, metalness: 0.15, roughness: 0.45 });
         const steelMat  = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, metalness: 0.94, roughness: 0.16 });
 
-        // 散热托盘 + 悬臂 + 立柱滑块
-        const heatsink = new THREE.Mesh(new THREE.BoxGeometry(pcbSize + mm(10), mm(8), pcbSize + mm(10)), blackMat);
-        heatsink.position.set(X_AXIS, -mm(5.5), Z_AXIS);
-        group.add(heatsink);
+        const maxRadiusM = isAnnular
+            ? (layout.ringCount * pitchM)
+            : (((layout.grid - 1) / 2) * pitchM);
+        const boardRadiusM = Math.max(mm(30), maxRadiusM + mm(11));
+        const pcbSize = boardRadiusM * 2;
 
-        const armSpan = (Z_AXIS - pcbSize / 2) - COLUMN_Z;
-        const arm = new THREE.Mesh(new THREE.BoxGeometry(mm(38), mm(9), Math.max(mm(16), armSpan + mm(12))), blackMat);
-        arm.position.set(X_AXIS, -mm(5.5), COLUMN_Z + armSpan / 2);
+        // 1. 固定于立柱的理想光轴支架、悬臂与滑块
+        const armSpan = (Z_AXIS - boardRadiusM) - COLUMN_Z;
+        const arm = new THREE.Mesh(new THREE.BoxGeometry(mm(38), mm(9), Math.max(mm(16), armSpan + mm(14))), blackMat);
+        arm.position.set(X_AXIS, -mm(6.5), COLUMN_Z + armSpan / 2);
         group.add(arm);
 
         const carriage = new THREE.Mesh(new THREE.BoxGeometry(mm(78), mm(30), mm(76)), blackMat);
-        carriage.position.set(X_AXIS, -mm(5.5), COLUMN_Z);
+        carriage.position.set(X_AXIS, -mm(6.5), COLUMN_Z);
         group.add(carriage);
 
         const lockKnob = new THREE.Mesh(new THREE.CylinderGeometry(mm(6.2), mm(6.2), mm(10), 18), steelMat);
         lockKnob.rotation.z = Math.PI / 2;
-        lockKnob.position.set(X_AXIS + mm(44), -mm(5.5), COLUMN_Z);
+        lockKnob.position.set(X_AXIS + mm(44), -mm(6.5), COLUMN_Z);
         group.add(lockKnob);
 
-        // 沉金 PCB 基板
-        const pcb = new THREE.Mesh(new THREE.BoxGeometry(pcbSize, mm(3.2), pcbSize), pcbMat);
-        pcb.position.set(X_AXIS, 0, Z_AXIS);
-        group.add(pcb);
+        // 2. 理想光轴参考准星（当存在 ΔX / ΔY / Δθ 安装偏差时，直观展示机械偏心）
+        const hasMisalign = Math.abs(params.offsetXMm || 0) > 0.05 ||
+            Math.abs(params.offsetYMm || 0) > 0.05 ||
+            Math.abs(params.offsetThetaDeg || 0) > 0.1;
+        if (hasMisalign) {
+            const retMat = new THREE.LineBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.55 });
+            const refPts = [];
+            const segs = 48;
+            for (let i = 0; i < segs; i++) {
+                const a0 = (i / segs) * Math.PI * 2;
+                const a1 = ((i + 1) / segs) * Math.PI * 2;
+                refPts.push(
+                    new THREE.Vector3(X_AXIS + Math.cos(a0) * (maxRadiusM + mm(3)), mm(3.8), Z_AXIS + Math.sin(a0) * (maxRadiusM + mm(3))),
+                    new THREE.Vector3(X_AXIS + Math.cos(a1) * (maxRadiusM + mm(3)), mm(3.8), Z_AXIS + Math.sin(a1) * (maxRadiusM + mm(3)))
+                );
+            }
+            const crossR = mm(6);
+            refPts.push(
+                new THREE.Vector3(X_AXIS - crossR, mm(4.0), Z_AXIS), new THREE.Vector3(X_AXIS + crossR, mm(4.0), Z_AXIS),
+                new THREE.Vector3(X_AXIS, mm(4.0), Z_AXIS - crossR), new THREE.Vector3(X_AXIS, mm(4.0), Z_AXIS + crossR)
+            );
+            group.add(new THREE.LineSegments(new THREE.BufferGeometry().setFromPoints(refPts), retMat));
+        }
 
-        const cOff = pcbSize / 2 - mm(7);
-        [[-cOff, -cOff], [cOff, -cOff], [-cOff, cOff], [cOff, cOff]].forEach(([cx, cz]) => {
-            const pad = new THREE.Mesh(new THREE.CylinderGeometry(mm(3.6), mm(3.6), mm(4.2), 12), goldMat);
-            pad.position.set(X_AXIS + cx, mm(0.4), Z_AXIS + cz);
-            group.add(pad);
-        });
+        // 3. 受全局机械偏移 (ΔX, ΔY, Δθ) 驱动的散热底盘与沉金 PCB 子组
+        const boardGroup = new THREE.Group();
+        boardGroup.position.set(
+            X_AXIS + mm(params.offsetXMm || 0),
+            0,
+            Z_AXIS + mm(params.offsetYMm || 0)
+        );
+        boardGroup.rotation.y = ((params.offsetThetaDeg || 0) * Math.PI) / 180;
 
-        // 逐颗构建 1:1 真实间距 SMD5050 LED 灯珠
-        const smdSize = Math.min(mm(3.2), pitchM * 0.62);
-        const smdGeo = new THREE.BoxGeometry(smdSize, mm(1.6), smdSize);
+        if (isAnnular) {
+            // 论文 Fig. 3a & Fig. 7 环形非周期 69 颗 LED 圆形沉金 PCB
+            const heatsink = new THREE.Mesh(
+                new THREE.CylinderGeometry(boardRadiusM + mm(4.5), boardRadiusM + mm(4.5), mm(7), 48),
+                blackMat
+            );
+            heatsink.position.set(0, -mm(5.0), 0);
+            boardGroup.add(heatsink);
+
+            const pcb = new THREE.Mesh(
+                new THREE.CylinderGeometry(boardRadiusM, boardRadiusM, mm(3.0), 48),
+                pcbMat
+            );
+            pcb.position.set(0, 0, 0);
+            boardGroup.add(pcb);
+
+            // 5 道沉金同心布线参考环（MeshStandardMaterial）
+            for (let r = 1; r <= layout.ringCount; r++) {
+                const ringTrack = new THREE.Mesh(
+                    new THREE.TorusGeometry(r * pitchM, mm(0.28), 6, 48),
+                    goldMat
+                );
+                ringTrack.rotation.x = Math.PI / 2;
+                ringTrack.position.set(0, mm(1.58), 0);
+                boardGroup.add(ringTrack);
+            }
+
+            // 4 颗圆周沉金安装孔
+            for (let k = 0; k < 4; k++) {
+                const a = (k * Math.PI) / 2 + Math.PI / 4;
+                const pad = new THREE.Mesh(new THREE.CylinderGeometry(mm(3.0), mm(3.0), mm(3.8), 12), goldMat);
+                pad.position.set(Math.cos(a) * (boardRadiusM - mm(5)), mm(0.3), Math.sin(a) * (boardRadiusM - mm(5)));
+                boardGroup.add(pad);
+            }
+        } else {
+            const heatsink = new THREE.Mesh(new THREE.BoxGeometry(pcbSize + mm(8), mm(7), pcbSize + mm(8)), blackMat);
+            heatsink.position.set(0, -mm(5.0), 0);
+            boardGroup.add(heatsink);
+
+            const pcb = new THREE.Mesh(new THREE.BoxGeometry(pcbSize, mm(3.0), pcbSize), pcbMat);
+            pcb.position.set(0, 0, 0);
+            boardGroup.add(pcb);
+
+            const cOff = boardRadiusM - mm(6.5);
+            [[-cOff, -cOff], [cOff, -cOff], [-cOff, cOff], [cOff, cOff]].forEach(([cx, cz]) => {
+                const pad = new THREE.Mesh(new THREE.CylinderGeometry(mm(3.4), mm(3.4), mm(3.8), 12), goldMat);
+                pad.position.set(cx, mm(0.3), cz);
+                boardGroup.add(pad);
+            });
+        }
+        group.add(boardGroup);
+
+        // 4. 逐颗按真实物理坐标 (trueXMm, trueYMm)（含单珠焊偏）构建 SMD LED 灯珠
+        const smdSize = isAnnular
+            ? Math.min(mm(2.2), pitchM * 0.44)
+            : Math.min(mm(3.0), pitchM * 0.58);
+        const smdGeo = new THREE.BoxGeometry(smdSize, mm(1.5), smdSize);
         const domeGeo = new THREE.SphereGeometry(smdSize * 0.38, 10, 10);
 
         for (let i = 0; i < this.engine.leds.length; i++) {
             const led = this.engine.leds[i];
-            const lx = X_AXIS + mm(led.xMm);
-            const lz = Z_AXIS + mm(led.yMm);
+            const lx = X_AXIS + mm(led.trueXMm);
+            const lz = Z_AXIS + mm(led.trueYMm);
 
             const body = new THREE.Mesh(smdGeo, smdMat);
-            body.position.set(lx, mm(2.2), lz);
+            body.position.set(lx, mm(2.1), lz);
             group.add(body);
 
             const emMat = new THREE.MeshStandardMaterial({
@@ -580,75 +736,18 @@ export class FpmScene3D {
                 roughness: 0.25
             });
             const dome = new THREE.Mesh(domeGeo, emMat);
-            dome.position.set(lx, mm(3.2), lz);
+            dome.position.set(lx, mm(3.0), lz);
             group.add(dome);
             this.ledEmissiveMats.push(emMat);
         }
 
-        const lbl = createLabelSprite('LED 阵列', 'rgba(48, 209, 88, 0.72)', this.store.view.showLabels);
-        lbl.position.set(X_AXIS + pcbSize / 2 + mm(42), mm(6), Z_AXIS);
+        const lblText = isAnnular ? '环形 69-LED 阵列' : `${layout.grid}×${layout.grid} LED 阵列`;
+        const lbl = createLabelSprite(lblText, 'rgba(48, 209, 88, 0.72)', this.store.view.showLabels);
+        lbl.position.set(X_AXIS + boardRadiusM + mm(46), mm(6), Z_AXIS);
         group.add(lbl);
         this.dynamicLabels.push(lbl);
 
         group.position.y = this.getLedPlaneY();
-        return group;
-    }
-
-    _createObjectiveAssembly() {
-        const THREE = window.THREE;
-        const group = new THREE.Group();
-        const obj = FPM_OBJECTIVES[this.store.params.objectiveKey] || FPM_OBJECTIVES['4x'];
-
-        const blackMat  = new THREE.MeshStandardMaterial({ color: 0x151a24, metalness: 0.68, roughness: 0.30 });
-        const chromeMat = new THREE.MeshStandardMaterial({ color: 0xdbeafe, metalness: 0.92, roughness: 0.16 });
-        const ringMat   = new THREE.MeshStandardMaterial({ color: obj.ringColor, metalness: 0.25, roughness: 0.38 });
-        const glassMat  = new THREE.MeshPhysicalMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.48, roughness: 0.06 });
-
-        const objLen = (Y_OBJ_TOP - Y_OBJ_TIP) * obj.barrelScale;
-        const topY = Y_OBJ_TOP;
-        const tipY = topY - objLen;
-
-        const plateW = mm(76);
-        const cagePlate = new THREE.Mesh(new THREE.BoxGeometry(plateW, mm(10), plateW), blackMat);
-        cagePlate.position.set(X_AXIS, topY, Z_AXIS);
-        group.add(cagePlate);
-
-        const armSpan = (Z_AXIS - plateW / 2) - COLUMN_Z;
-        const arm = new THREE.Mesh(new THREE.BoxGeometry(mm(44), mm(12), Math.max(mm(20), armSpan + mm(10))), blackMat);
-        arm.position.set(X_AXIS, topY, COLUMN_Z + armSpan / 2);
-        group.add(arm);
-
-        const carriage = new THREE.Mesh(new THREE.BoxGeometry(mm(78), mm(34), mm(76)), blackMat);
-        carriage.position.set(X_AXIS, topY, COLUMN_Z);
-        group.add(carriage);
-
-        const focusKnob = new THREE.Mesh(new THREE.CylinderGeometry(mm(11), mm(11), mm(12), 24), chromeMat);
-        focusKnob.rotation.z = Math.PI / 2;
-        focusKnob.position.set(X_AXIS + mm(45), topY, COLUMN_Z);
-        group.add(focusKnob);
-
-        // 阶梯 CNC 物镜筒 + ISO 倍率色环 + 锥形鼻端
-        const upperBarrel = new THREE.Mesh(new THREE.CylinderGeometry(mm(17.5), mm(17.5), objLen * 0.52, 32), chromeMat);
-        upperBarrel.position.set(X_AXIS, topY - mm(5) - objLen * 0.26, Z_AXIS);
-        group.add(upperBarrel);
-
-        const colorBand = new THREE.Mesh(new THREE.CylinderGeometry(mm(18.0), mm(18.0), mm(4.2), 32), ringMat);
-        colorBand.position.set(X_AXIS, topY - mm(5) - objLen * 0.34, Z_AXIS);
-        group.add(colorBand);
-
-        const taper = new THREE.Mesh(new THREE.CylinderGeometry(mm(16.0), mm(10.5), objLen * 0.42, 32), blackMat);
-        taper.position.set(X_AXIS, tipY + objLen * 0.21, Z_AXIS);
-        group.add(taper);
-
-        const frontLens = new THREE.Mesh(new THREE.CylinderGeometry(mm(7.8), mm(7.8), mm(1.8), 24), glassMat);
-        frontLens.position.set(X_AXIS, tipY + mm(0.5), Z_AXIS);
-        group.add(frontLens);
-
-        const lbl = createLabelSprite(`物镜 ${obj.label}`, 'rgba(100, 210, 255, 0.78)', this.store.view.showLabels);
-        lbl.position.set(X_AXIS + mm(66), (topY + tipY) / 2, Z_AXIS);
-        group.add(lbl);
-        this.dynamicLabels.push(lbl);
-
         return group;
     }
 
@@ -664,7 +763,7 @@ export class FpmScene3D {
         const curve = new THREE.CatmullRomCurve3([
             new THREE.Vector3(CTRL_X + mm(60), mm(20), CTRL_Z),
             new THREE.Vector3(mm(-155), mm(16), mm(36)),
-            new THREE.Vector3(mm(-92), Math.max(mm(14), yLed - mm(18)), mm(30)),
+            new THREE.Vector3(mm(-92), Math.max(mm(14), yLed - mm(14)), mm(30)),
             new THREE.Vector3(X_AXIS - mm(34), yLed - mm(4), Z_AXIS)
         ]);
         this.ribbonCableMesh = new THREE.Mesh(
@@ -677,7 +776,7 @@ export class FpmScene3D {
     rebuildDynamicHardware() {
         if (!this.stage.ready) return;
         const root = this.stage.experimentRoot;
-        [this.ledArrayGroup, this.objectiveGroup].forEach(g => {
+        [this.ledArrayGroup, this.opticalHeadGroup].forEach(g => {
             if (g) {
                 root.remove(g);
                 disposeObject(g);
@@ -688,15 +787,15 @@ export class FpmScene3D {
         this.ledArrayGroup = this._createLedArrayAssembly();
         root.add(this.ledArrayGroup);
 
-        this.objectiveGroup = this._createObjectiveAssembly();
-        root.add(this.objectiveGroup);
+        this.opticalHeadGroup = this._createOpticalHeadAssembly();
+        root.add(this.opticalHeadGroup);
 
         this._rebuildRibbonCable();
         this.syncGeometry();
     }
 
     /**
-     * 同步 LED 高度、发光状态、体积光束、明/暗场衍射光线与 3D 标签显隐
+     * 同步 LED 高度、发光状态、无限远平行光束、筒镜汇聚光锥与明/暗场衍射光线
      */
     syncGeometry() {
         if (!this.stage.ready || !this.raysGroup || !this.beamGlowGroup) return;
@@ -719,6 +818,8 @@ export class FpmScene3D {
         const leds = this.engine.leds;
         if (!leds.length) return;
 
+        const { slideTopY, yObjTip, yObjTop, yTube, yCmos } = this.getOpticalElevationMetrics();
+
         const yLed = this.getLedPlaneY();
         if (this.ledArrayGroup) {
             const prevY = this.ledArrayGroup.position.y;
@@ -730,7 +831,6 @@ export class FpmScene3D {
         const activeLed = leds[activeIdx];
         const visCount = runtime.iterCount > 0 ? leds.length : runtime.scannedCount;
 
-        // 1. 刷新 PCB 上每颗 SMD LED 发光状态
         for (let i = 0; i < this.ledEmissiveMats.length && i < leds.length; i++) {
             const mat = this.ledEmissiveMats[i];
             if (i === activeIdx) {
@@ -748,10 +848,10 @@ export class FpmScene3D {
             }
         }
 
-        const lx = X_AXIS + mm(activeLed.xMm);
-        const lz = Z_AXIS + mm(activeLed.yMm);
-        const pLed = new THREE.Vector3(lx, yLed + mm(3.5), lz);
-        const pSampleC = new THREE.Vector3(X_AXIS, Y_SAMPLE + mm(8.4), Z_AXIS);
+        const lx = X_AXIS + mm(activeLed.trueXMm);
+        const lz = Z_AXIS + mm(activeLed.trueYMm);
+        const pLed = new THREE.Vector3(lx, yLed + mm(3.3), lz);
+        const pSampleC = new THREE.Vector3(X_AXIS, slideTopY, Z_AXIS);
 
         if (this.ledPointLight) {
             this.ledPointLight.color.setHex(wl.hex);
@@ -763,23 +863,26 @@ export class FpmScene3D {
         const isBF = activeLed.isBrightfield;
         const glowScale = this.stage.lightMode === 'dark' ? 1.0 : 0.45;
 
-        // 2. 体积光锥（倾斜照明光锥 + 物镜收集光锥 + 无限远光柱 + 筒镜汇聚光锥）
-        this.beamGlowGroup.add(createTiltedBeamCone(pLed, pSampleC, mm(2.2), mm(14), wl.hex, 0.16 * glowScale));
+        // 1. 倾斜照明光锥 (LED -> 样本)
+        this.beamGlowGroup.add(createTiltedBeamCone(pLed, pSampleC, mm(2.0), mm(14), wl.hex, 0.16 * glowScale));
+        // 2. 物镜收集光锥 (样本 -> 无限远物镜前镜片)
         this.beamGlowGroup.add(createTiltedBeamCone(
-            pSampleC, new THREE.Vector3(X_AXIS, Y_OBJ_TIP + mm(2), Z_AXIS),
+            pSampleC, new THREE.Vector3(X_AXIS, yObjTip + mm(2), Z_AXIS),
             mm(12), mm(7.8), wl.hex, (isBF ? 0.12 : 0.055) * glowScale
         ));
+        // 3. 无限远平行准直光柱 (物镜出瞳 -> 匹配筒镜，等直径平行圆柱)
         this.beamGlowGroup.add(createTiltedBeamCone(
-            new THREE.Vector3(X_AXIS, Y_OBJ_TOP, Z_AXIS), new THREE.Vector3(X_AXIS, Y_TUBE, Z_AXIS),
-            mm(13), mm(16), wl.hex, (isBF ? 0.09 : 0.045) * glowScale
+            new THREE.Vector3(X_AXIS, yObjTop, Z_AXIS), new THREE.Vector3(X_AXIS, yTube, Z_AXIS),
+            mm(13.5), mm(13.5), wl.hex, (isBF ? 0.095 : 0.045) * glowScale
         ));
+        // 4. 筒镜汇聚成像光锥 (筒镜 -> f_TL 后焦面 CMOS)
         this.beamGlowGroup.add(createTiltedBeamCone(
-            new THREE.Vector3(X_AXIS, Y_TUBE, Z_AXIS), new THREE.Vector3(X_AXIS, Y_CMOS - mm(3), Z_AXIS),
-            mm(16), mm(7.5), wl.hex, (isBF ? 0.10 : 0.05) * glowScale
+            new THREE.Vector3(X_AXIS, yTube, Z_AXIS), new THREE.Vector3(X_AXIS, yCmos - mm(3.2), Z_AXIS),
+            mm(13.5), mm(7.2), wl.hex, (isBF ? 0.10 : 0.05) * glowScale
         ));
         this.beamGlowGroup.visible = view.showBeamGlow;
 
-        // 3. 明场 (BF) vs 暗场 (DF) 物理衍射光线追踪
+        // 明场 (BF) vs 暗场 (DF) 经典无限远显微光线追踪（物镜与筒镜间严格平行准直）
         const photonGeo = new THREE.SphereGeometry(mm(2.0), 8, 8);
         const offsets = [
             { dx: 0, dz: 0 },
@@ -787,17 +890,17 @@ export class FpmScene3D {
             { dx: 0, dz: mm(9.5) }, { dx: 0, dz: -mm(9.5) }
         ];
         const illuDir = new THREE.Vector3().subVectors(pSampleC, pLed).normalize();
-        const dyToObj = Y_OBJ_TIP - (Y_SAMPLE + mm(8.4));
+        const dyToObj = yObjTip - slideTopY;
 
         offsets.forEach((off, idx) => {
-            const pS = new THREE.Vector3(X_AXIS + off.dx, Y_SAMPLE + mm(8.4), Z_AXIS + off.dz);
+            const pS = new THREE.Vector3(X_AXIS + off.dx, slideTopY, Z_AXIS + off.dz);
             const incMat = new THREE.LineBasicMaterial({ color: wl.hex, transparent: true, opacity: 0.65 });
             this.raysGroup.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints([pLed, pS]), incMat));
 
             const stepToObj = dyToObj / Math.max(0.15, illuDir.y);
             const zeroAtObj = new THREE.Vector3(
                 pS.x + illuDir.x * stepToObj,
-                Y_OBJ_TIP,
+                yObjTip,
                 pS.z + illuDir.z * stepToObj
             );
 
@@ -805,24 +908,28 @@ export class FpmScene3D {
                 const dx0 = zeroAtObj.x - X_AXIS;
                 const dz0 = zeroAtObj.z - Z_AXIS;
                 const r0 = Math.hypot(dx0, dz0);
-                const clamp = r0 > mm(7.5) ? (mm(7.5) / r0) : 1.0;
-                const pObjIn = new THREE.Vector3(X_AXIS + dx0 * clamp, Y_OBJ_TIP, Z_AXIS + dz0 * clamp);
-                const pPupil = new THREE.Vector3(X_AXIS + dx0 * 1.4, Y_PUPIL, Z_AXIS + dz0 * 1.4);
-                const pTube  = new THREE.Vector3(X_AXIS + dx0 * 1.5, Y_TUBE, Z_AXIS + dz0 * 1.5);
-                const pCmos  = new THREE.Vector3(X_AXIS - off.dx * 0.72, Y_CMOS - mm(3.2), Z_AXIS - off.dz * 0.72);
+                const clamp = r0 > mm(7.4) ? (mm(7.4) / r0) : 1.0;
+                const colX = X_AXIS + dx0 * clamp * 1.45;
+                const colZ = Z_AXIS + dz0 * clamp * 1.45;
+
+                const pObjIn  = new THREE.Vector3(X_AXIS + dx0 * clamp, yObjTip, Z_AXIS + dz0 * clamp);
+                const pObjOut = new THREE.Vector3(colX, yObjTop, colZ);
+                const pPupil  = new THREE.Vector3(colX, Y_PUPIL, colZ);
+                const pTube   = new THREE.Vector3(colX, yTube, colZ); // 严格平行于光轴（无限远光段）
+                const pCmos   = new THREE.Vector3(X_AXIS - off.dx * 0.72, yCmos - mm(3.2), Z_AXIS - off.dz * 0.72);
 
                 const bfMat = new THREE.LineBasicMaterial({ color: wl.hex, transparent: true, opacity: 0.74 });
-                this.raysGroup.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints([pS, pObjIn, pPupil, pTube, pCmos]), bfMat));
+                this.raysGroup.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints([pS, pObjIn, pObjOut, pPupil, pTube, pCmos]), bfMat));
 
                 const pm = new THREE.Mesh(photonGeo, new THREE.MeshBasicMaterial({ color: 0xffffff }));
                 this.raysGroup.add(pm);
-                this.photons.push({ mesh: pm, path: [pLed, pS, pObjIn, pPupil, pTube, pCmos], t: (idx * 0.19) % 1.0 });
+                this.photons.push({ mesh: pm, path: [pLed, pS, pObjIn, pObjOut, pPupil, pTube, pCmos], t: (idx * 0.19) % 1.0 });
             } else {
-                // 暗场：零级直透光偏出物镜 NA 被物镜外框截断（红点警示）
+                // 暗场：零级直透光超出物镜孔径角被截断（红点警示）
                 if (idx === 0 || idx === 1 || idx === 3) {
                     const pBlocked = new THREE.Vector3(
                         pS.x + illuDir.x * stepToObj * 1.15,
-                        Y_OBJ_TIP + mm(3.0),
+                        yObjTip + mm(3.0),
                         pS.z + illuDir.z * stepToObj * 1.15
                     );
                     const blkMat = new THREE.LineBasicMaterial({ color: 0xff453a, transparent: true, opacity: 0.50 });
@@ -835,24 +942,26 @@ export class FpmScene3D {
                     this.raysGroup.add(stopDot);
                 }
 
-                // 高频散射衍射光折入物镜孔径并经筒镜成像至 CMOS
-                const pObjIn = new THREE.Vector3(X_AXIS + off.dx * 0.45, Y_OBJ_TIP, Z_AXIS + off.dz * 0.45);
-                const pPupil = new THREE.Vector3(X_AXIS + off.dx * 1.25, Y_PUPIL, Z_AXIS + off.dz * 1.25);
-                const pTube  = new THREE.Vector3(X_AXIS + off.dx * 1.45, Y_TUBE, Z_AXIS + off.dz * 1.45);
-                const pCmos  = new THREE.Vector3(X_AXIS - off.dx * 0.72, Y_CMOS - mm(3.2), Z_AXIS - off.dz * 0.72);
+                // 高频散射衍射光被物镜准直为平行光进入无限远光段，再由匹配筒镜聚焦于 CMOS
+                const colX = X_AXIS + off.dx * 1.18;
+                const colZ = Z_AXIS + off.dz * 1.18;
+                const pObjIn  = new THREE.Vector3(X_AXIS + off.dx * 0.45, yObjTip, Z_AXIS + off.dz * 0.45);
+                const pObjOut = new THREE.Vector3(colX, yObjTop, colZ);
+                const pPupil  = new THREE.Vector3(colX, Y_PUPIL, colZ);
+                const pTube   = new THREE.Vector3(colX, yTube, colZ);
+                const pCmos   = new THREE.Vector3(X_AXIS - off.dx * 0.72, yCmos - mm(3.2), Z_AXIS - off.dz * 0.72);
 
                 const dfMat = new THREE.LineBasicMaterial({ color: 0xff9f0a, transparent: true, opacity: 0.78 });
-                this.raysGroup.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints([pS, pObjIn, pPupil, pTube, pCmos]), dfMat));
+                this.raysGroup.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints([pS, pObjIn, pObjOut, pPupil, pTube, pCmos]), dfMat));
 
                 const pm = new THREE.Mesh(photonGeo, new THREE.MeshBasicMaterial({ color: 0xfde68a }));
                 this.raysGroup.add(pm);
-                this.photons.push({ mesh: pm, path: [pLed, pS, pObjIn, pPupil, pTube, pCmos], t: (idx * 0.21) % 1.0 });
+                this.photons.push({ mesh: pm, path: [pLed, pS, pObjIn, pObjOut, pPupil, pTube, pCmos], t: (idx * 0.21) % 1.0 });
             }
         });
 
         this.raysGroup.visible = view.showRays;
 
-        // 同步全部 3D 标签显隐
         const allLabels = this.staticLabels.concat(this.dynamicLabels);
         for (let i = 0; i < allLabels.length; i++) {
             allLabels[i].visible = view.showLabels;
@@ -867,16 +976,17 @@ export class FpmScene3D {
     }
 
     setCameraPreset(preset) {
+        const { yObjTip, yObjTop, yTube, yCmos } = this.getOpticalElevationMetrics();
         if (preset === 'iso') {
-            this.stage.setCameraTarget({ theta: 0.56, phi: 1.16, radius: 0.86, center: [-0.02, 0.23, 0.00] });
+            this.stage.setCameraTarget({ theta: 0.58, phi: 1.16, radius: 0.96, center: [-0.02, 0.27, 0.00] });
         } else if (preset === 'led') {
-            this.stage.setCameraTarget({ theta: 0.52, phi: 1.08, radius: 0.34, center: [X_AXIS, (this.getLedPlaneY() + Y_SAMPLE) * 0.52, Z_AXIS] });
+            this.stage.setCameraTarget({ theta: 0.52, phi: 1.04, radius: 0.32, center: [X_AXIS, (this.getLedPlaneY() + Y_SAMPLE) * 0.52, Z_AXIS] });
         } else if (preset === 'objective') {
-            this.stage.setCameraTarget({ theta: 0.74, phi: 1.28, radius: 0.28, center: [X_AXIS, (Y_SAMPLE + Y_OBJ_TOP) * 0.5, Z_AXIS] });
+            this.stage.setCameraTarget({ theta: 0.74, phi: 1.26, radius: 0.34, center: [X_AXIS, (yObjTip + yTube) * 0.5, Z_AXIS] });
         } else if (preset === 'side') {
-            this.stage.setCameraTarget({ theta: Math.PI / 2, phi: 1.44, radius: 0.82, center: [0, 0.24, -0.02] });
+            this.stage.setCameraTarget({ theta: Math.PI / 2, phi: 1.44, radius: 0.94, center: [0, 0.28, -0.02] });
         } else if (preset === 'top') {
-            this.stage.setCameraTarget({ theta: 0.001, phi: 0.16, radius: 0.92, center: [0, 0.18, -0.02] });
+            this.stage.setCameraTarget({ theta: 0.001, phi: 0.16, radius: 1.05, center: [0, 0.20, -0.02] });
         }
     }
 
@@ -885,12 +995,13 @@ export class FpmScene3D {
             this.setCameraPreset(key);
             return;
         }
+        const { yTube, yCmos } = this.getOpticalElevationMetrics();
         const map = {
-            table:      { theta: 0.58, phi: 1.08, radius: 1.95, center: [0, 0.06, 0] },
-            column:     { theta: 1.12, phi: 1.24, radius: 0.72, center: [X_AXIS, 0.26, COLUMN_Z + 0.04] },
+            table:      { theta: 0.58, phi: 1.08, radius: 1.95, center: [0, 0.08, 0] },
+            column:     { theta: 1.12, phi: 1.24, radius: 0.84, center: [X_AXIS, 0.30, COLUMN_Z + 0.04] },
             sample:     { theta: 0.68, phi: 1.18, radius: 0.26, center: [X_AXIS, Y_SAMPLE + mm(6), Z_AXIS] },
-            tubelens:   { theta: 0.72, phi: 1.26, radius: 0.28, center: [X_AXIS, (Y_PUPIL + Y_TUBE) * 0.5, Z_AXIS] },
-            cmos:       { theta: 0.68, phi: 1.22, radius: 0.26, center: [X_AXIS, Y_CMOS + mm(24), Z_AXIS] },
+            tubelens:   { theta: 0.72, phi: 1.26, radius: 0.34, center: [X_AXIS, (Y_PUPIL + yTube) * 0.5 + mm(20), Z_AXIS] },
+            cmos:       { theta: 0.68, phi: 1.22, radius: 0.28, center: [X_AXIS, yCmos + mm(20), Z_AXIS] },
             controller: { theta: 0.35, phi: 1.14, radius: 0.30, center: [CTRL_X, mm(30), CTRL_Z] }
         };
         if (map[key]) this.stage.setCameraTarget(map[key]);
