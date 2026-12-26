@@ -23,42 +23,40 @@ export const FPM_N_HR = 128;
 export const FPM_N_LR = 64;
 export const FPM_FOV_UM = 51.2; // 128 × 0.40 μm
 
-// 论文 Fig. 3a 环形非周期 69 颗 LED 阵列每环灯珠数：中心 1 + 5 环 (8, 12, 16, 16, 16)
-export const ANNULAR_RING_COUNTS = Object.freeze([1, 8, 12, 16, 16, 16]);
-
+// 经典方形可编程 LED 矩阵规模（5×5 / 7×7 / 9×9）
 export const FPM_LED_LAYOUTS = Object.freeze({
-    annular69: {
-        id: 'annular69',
-        label: '环形 69 颗',
-        shortLabel: '环形 69',
-        count: 69,
-        ringCount: 5,
-        defaultPitchMm: 5.0,
-        defaultHeightMm: 80,
-        model: 'tcFPM-Ring-69 (MP-1616)',
-        descPrefix: '环形非周期 69 颗 SMD LED 阵列 (1+8+12+16+16+16)'
+    grid5: {
+        id: 'grid5',
+        label: '5×5 方形',
+        shortLabel: '5×5 (25)',
+        grid: 5,
+        count: 25,
+        defaultPitchMm: 4.0,
+        defaultHeightMm: 55,
+        model: 'FPM-LED-5×5 (SMD5050)',
+        descPrefix: '5×5 方形可编程 RGB SMD LED 阵列'
     },
     grid7: {
         id: 'grid7',
-        label: '7×7 矩形',
+        label: '7×7 方形',
         shortLabel: '7×7 (49)',
         grid: 7,
         count: 49,
         defaultPitchMm: 4.0,
         defaultHeightMm: 55,
         model: 'FPM-LED-7×7 (SMD5050)',
-        descPrefix: '7×7 矩形可编程 RGB SMD LED 阵列'
+        descPrefix: '7×7 方形可编程 RGB SMD LED 阵列'
     },
     grid9: {
         id: 'grid9',
-        label: '9×9 矩形',
+        label: '9×9 方形',
         shortLabel: '9×9 (81)',
         grid: 9,
         count: 81,
         defaultPitchMm: 4.0,
         defaultHeightMm: 55,
         model: 'FPM-LED-9×9 (SMD5050)',
-        descPrefix: '9×9 矩形可编程 RGB SMD LED 阵列'
+        descPrefix: '9×9 方形可编程 RGB SMD LED 阵列'
     }
 });
 
@@ -74,7 +72,7 @@ export const FPM_OBJECTIVES = Object.freeze({
         tubeLensShort: 'TTL180-A (f=180mm)',
         tubeLensModel: 'Thorlabs TTL180-A · f=180mm',
         tubeLensDesc: 'Olympus UIS2 匹配无限远筒镜 (f=180mm · CA Ø30mm · 60mm 笼式)',
-        defaultHeightMm: 80,
+        defaultHeightMm: 65,
         desc: '2× / NA 0.06 无限远平场物镜 (f_obj=90mm · WD 5.8mm · 配 f=180mm 筒镜)'
     },
     '4x': {
@@ -87,7 +85,7 @@ export const FPM_OBJECTIVES = Object.freeze({
         tubeLensShort: 'TTL180-A (f=180mm)',
         tubeLensModel: 'Thorlabs TTL180-A · f=180mm',
         tubeLensDesc: 'Olympus UIS2 匹配无限远筒镜 (f=180mm · CA Ø30mm · 60mm 笼式)',
-        defaultHeightMm: 80,
+        defaultHeightMm: 55,
         desc: '4× / NA 0.10 无限远平场消色差物镜 (f_obj=45mm · WD 18.5mm · 配 f=180mm 筒镜)'
     },
     '10x': {
@@ -100,7 +98,7 @@ export const FPM_OBJECTIVES = Object.freeze({
         tubeLensShort: 'ITL200 (f=200mm)',
         tubeLensModel: 'Thorlabs ITL200 · f=200mm',
         tubeLensDesc: 'Nikon CFI60 匹配无限远筒镜 (f=200mm · CA Ø30mm · 60mm 笼式)',
-        defaultHeightMm: 45,
+        defaultHeightMm: 28,
         desc: '10× / NA 0.30 无限远半复消色差物镜 (f_obj=20mm · WD 16.0mm · 配 f=200mm 筒镜 · Wei 2021)'
     }
 });
@@ -189,9 +187,9 @@ function resolveLayout(params) {
     if (params.ledLayout && FPM_LED_LAYOUTS[params.ledLayout]) {
         return FPM_LED_LAYOUTS[params.ledLayout];
     }
+    if (params.ledGrid === 5) return FPM_LED_LAYOUTS.grid5;
     if (params.ledGrid === 9) return FPM_LED_LAYOUTS.grid9;
-    if (params.ledGrid === 7) return FPM_LED_LAYOUTS.grid7;
-    return FPM_LED_LAYOUTS.annular69;
+    return FPM_LED_LAYOUTS.grid7;
 }
 
 function clamp(v, lo, hi) {
@@ -207,16 +205,9 @@ export function computeFpmMetrics(params) {
     const layout = resolveLayout(params);
     const wlUm = wl.nm * 1e-3;
 
-    let maxAxisMm;
-    let maxDiagMm;
-    if (layout.id === 'annular69') {
-        maxAxisMm = layout.ringCount * params.ledPitchMm;
-        maxDiagMm = maxAxisMm;
-    } else {
-        const halfN = (layout.grid - 1) / 2;
-        maxAxisMm = halfN * params.ledPitchMm;
-        maxDiagMm = Math.hypot(maxAxisMm, maxAxisMm);
-    }
+    const halfN = (layout.grid - 1) / 2;
+    const maxAxisMm = halfN * params.ledPitchMm;
+    const maxDiagMm = Math.hypot(maxAxisMm, maxAxisMm);
 
     const naIlluAxis = maxAxisMm / Math.hypot(maxAxisMm, params.ledHeightMm);
     const naIlluMax = maxDiagMm / Math.hypot(maxDiagMm, params.ledHeightMm);
@@ -822,100 +813,52 @@ export class FpmEngine {
         // 确定性独立随机种子用于单珠焊偏，确保切换校准模式时物理偏差完全一致可横向对比
         this._rngState = 20211065;
         const list = [];
+        const grid = layout.grid;
+        const halfN = (grid - 1) / 2;
 
-        if (layout.id === 'annular69') {
-            for (let ring = 0; ring < ANNULAR_RING_COUNTS.length; ring++) {
-                const count = ANNULAR_RING_COUNTS[ring];
-                const radiusMm = ring * params.ledPitchMm;
-                for (let n = 0; n < count; n++) {
-                    const ang = ring === 0 ? 0 : (2 * Math.PI * n) / count;
-                    const idealXMm = ring === 0 ? 0 : radiusMm * Math.sin(ang);
-                    const idealYMm = ring === 0 ? 0 : radiusMm * Math.cos(ang);
-                    const jx = ledJitterMm > 0 ? (this._nextRand01() * 2 - 1) * ledJitterMm : 0;
-                    const jy = ledJitterMm > 0 ? (this._nextRand01() * 2 - 1) * ledJitterMm : 0;
-                    const trueXMm = idealXMm * cosT + idealYMm * sinT + offsetXMm + jx;
-                    const trueYMm = -idealXMm * sinT + idealYMm * cosT + offsetYMm + jy;
-                    const trueSh = this._coordToShift(trueXMm, trueYMm, params.ledHeightMm, wlUm);
-                    const idealSh = this._coordToShift(idealXMm, idealYMm, params.ledHeightMm, wlUm);
-                    list.push({
-                        ring, ringSlot: n, row: ring, col: n, m: ring, n,
-                        coordLabel: ring === 0 ? 'R0·C' : `R${ring}·#${n + 1}`,
-                        idealXMm, idealYMm,
-                        jitterXMm: jx, jitterYMm: jy,
-                        trueXMm, trueYMm,
-                        globalEstXMm: idealXMm, globalEstYMm: idealYMm,
-                        fineDxMm: 0, fineDyMm: 0,
-                        estXMm: idealXMm, estYMm: idealYMm,
-                        xMm: trueXMm, yMm: trueYMm,
-                        naX: trueSh.naX, naY: trueSh.naY, naIllu: trueSh.naIllu,
-                        trueUCont: trueSh.uCont, trueVCont: trueSh.vCont,
-                        estUCont: idealSh.uCont, estVCont: idealSh.vCont,
-                        estNaIllu: idealSh.naIllu,
-                        du: Math.round(idealSh.uCont), dv: Math.round(idealSh.vCont),
-                        isBrightfield: trueSh.naIllu <= obj.na + 1e-4,
-                        r2: idealXMm * idealXMm + idealYMm * idealYMm,
-                        ang
-                    });
-                }
+        for (let row = 0; row < grid; row++) {
+            for (let col = 0; col < grid; col++) {
+                const m = col - halfN;
+                const n = row - halfN;
+                const idealXMm = m * params.ledPitchMm;
+                const idealYMm = n * params.ledPitchMm;
+                const jx = ledJitterMm > 0 ? (this._nextRand01() * 2 - 1) * ledJitterMm : 0;
+                const jy = ledJitterMm > 0 ? (this._nextRand01() * 2 - 1) * ledJitterMm : 0;
+                const trueXMm = idealXMm * cosT + idealYMm * sinT + offsetXMm + jx;
+                const trueYMm = -idealXMm * sinT + idealYMm * cosT + offsetYMm + jy;
+                const trueSh = this._coordToShift(trueXMm, trueYMm, params.ledHeightMm, wlUm);
+                const idealSh = this._coordToShift(idealXMm, idealYMm, params.ledHeightMm, wlUm);
+                const ring = Math.round(Math.max(Math.abs(m), Math.abs(n)));
+                list.push({
+                    ring, ringSlot: 0, row, col, m, n,
+                    coordLabel: `(${m}, ${n})`,
+                    idealXMm, idealYMm,
+                    jitterXMm: jx, jitterYMm: jy,
+                    trueXMm, trueYMm,
+                    globalEstXMm: idealXMm, globalEstYMm: idealYMm,
+                    fineDxMm: 0, fineDyMm: 0,
+                    estXMm: idealXMm, estYMm: idealYMm,
+                    xMm: trueXMm, yMm: trueYMm,
+                    naX: trueSh.naX, naY: trueSh.naY, naIllu: trueSh.naIllu,
+                    trueUCont: trueSh.uCont, trueVCont: trueSh.vCont,
+                    estUCont: idealSh.uCont, estVCont: idealSh.vCont,
+                    estNaIllu: idealSh.naIllu,
+                    du: Math.round(idealSh.uCont), dv: Math.round(idealSh.vCont),
+                    isBrightfield: trueSh.naIllu <= obj.na + 1e-4,
+                    r2: idealXMm * idealXMm + idealYMm * idealYMm,
+                    ang: Math.atan2(n, m)
+                });
             }
-        } else {
-            const grid = layout.grid;
-            const halfN = (grid - 1) / 2;
-            for (let row = 0; row < grid; row++) {
-                for (let col = 0; col < grid; col++) {
-                    const m = col - halfN;
-                    const n = row - halfN;
-                    const idealXMm = m * params.ledPitchMm;
-                    const idealYMm = n * params.ledPitchMm;
-                    const jx = ledJitterMm > 0 ? (this._nextRand01() * 2 - 1) * ledJitterMm : 0;
-                    const jy = ledJitterMm > 0 ? (this._nextRand01() * 2 - 1) * ledJitterMm : 0;
-                    const trueXMm = idealXMm * cosT + idealYMm * sinT + offsetXMm + jx;
-                    const trueYMm = -idealXMm * sinT + idealYMm * cosT + offsetYMm + jy;
-                    const trueSh = this._coordToShift(trueXMm, trueYMm, params.ledHeightMm, wlUm);
-                    const idealSh = this._coordToShift(idealXMm, idealYMm, params.ledHeightMm, wlUm);
-                    const ring = Math.round(Math.max(Math.abs(m), Math.abs(n)));
-                    list.push({
-                        ring, ringSlot: 0, row, col, m, n,
-                        coordLabel: `(${m}, ${n})`,
-                        idealXMm, idealYMm,
-                        jitterXMm: jx, jitterYMm: jy,
-                        trueXMm, trueYMm,
-                        globalEstXMm: idealXMm, globalEstYMm: idealYMm,
-                        fineDxMm: 0, fineDyMm: 0,
-                        estXMm: idealXMm, estYMm: idealYMm,
-                        xMm: trueXMm, yMm: trueYMm,
-                        naX: trueSh.naX, naY: trueSh.naY, naIllu: trueSh.naIllu,
-                        trueUCont: trueSh.uCont, trueVCont: trueSh.vCont,
-                        estUCont: idealSh.uCont, estVCont: idealSh.vCont,
-                        estNaIllu: idealSh.naIllu,
-                        du: Math.round(idealSh.uCont), dv: Math.round(idealSh.vCont),
-                        isBrightfield: trueSh.naIllu <= obj.na + 1e-4,
-                        r2: idealXMm * idealXMm + idealYMm * idealYMm,
-                        ang: Math.atan2(n, m)
-                    });
-                }
-            }
-            list.sort((a, b) => (a.r2 - b.r2) || (a.ang - b.ang));
         }
+        list.sort((a, b) => (a.r2 - b.r2) || (a.ang - b.ang));
 
         list.forEach((led, idx) => { led.idx = idx; });
         this.leds = list;
 
-        // 确定 Step 1 粗校正子集 S1（论文中心 + 内 2 环 = 21 颗；若物镜 NA 较大覆盖内 2 环则补充全部外环 16 颗以锚定明暗场边界与旋转臂）
+        // 确定 Step 1 粗校正子集 S1（中心 5×5 = 25 颗，涵盖明场与近暗场过渡区）
         this.step1Indices = [];
-        if (layout.id === 'annular69') {
-            for (let i = 0; i < list.length; i++) {
-                if (list[i].ring <= 2) this.step1Indices.push(i);
-            }
-            if (obj.na >= 0.22) {
-                for (let i = 0; i < list.length; i++) {
-                    if (list[i].ring === 5) this.step1Indices.push(i);
-                }
-            }
-        } else {
-            const s1Count = Math.min(25, list.length);
-            for (let i = 0; i < s1Count; i++) this.step1Indices.push(i);
-        }
+        const s1Count = Math.min(25, list.length);
+        for (let i = 0; i < s1Count; i++) this.step1Indices.push(i);
 
         // 记录初始位置偏差统计
         let initErrSum = 0;
@@ -1363,8 +1306,8 @@ export class FpmEngine {
             // 先给全部 S2 LED 2 轮预热填充外环高频频谱，再启动 14 轮逐珠精校 (Step 2)
             const warmupIters = 2;
             const doFineThisIter = useFine && step2Offset >= warmupIters && step2Offset < warmupIters + TCFPM_STEP2_ITERS;
-            // 在位置校准稳定后再开启光瞳像差恢复，防止位置误差被光瞳线性相位斜坡吸收
-            const pupilStart = useFine ? (TCFPM_STEP1_ITERS + warmupIters + 4) : (useGlobal ? (TCFPM_STEP1_ITERS + 2) : 1);
+            // 先完成位置校准再启动光瞳像差恢复，防止未校准的 LED 偏移被光瞳线性相位斜坡吸收
+            const pupilStart = useFine ? (TCFPM_STEP1_ITERS + warmupIters + TCFPM_STEP2_ITERS) : (useGlobal ? (TCFPM_STEP1_ITERS + 2) : 1);
             const doPupil = params.recoverPupil && iterIndex >= pupilStart && algo !== 'gs';
 
             if (doFineThisIter) {

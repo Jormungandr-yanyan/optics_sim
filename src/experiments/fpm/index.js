@@ -21,9 +21,9 @@ const DEFAULT_PARAMS = Object.freeze({
     customFileName: '',
     wavelength: 'red',
     objectiveKey: '4x',
-    ledLayout: 'annular69',
-    ledPitchMm: 5.0,
-    ledHeightMm: 80,
+    ledLayout: 'grid7',
+    ledPitchMm: 4.0,
+    ledHeightMm: 55,
     defocusUm: 0,
     noisePct: 0.5,
     algorithm: 'rpie',
@@ -41,7 +41,7 @@ export const FpmExperiment = {
     id: 'fpm',
     name: '傅里叶叠层显微 (FPM)',
     shortName: '叠层显微',
-    summary: '经典无限远物镜+匹配筒镜、环形非周期 LED 阵列与两步位置校准 tcFPM',
+    summary: '经典无限远物镜+匹配筒镜、方形 LED 阵列与两步位置校准 tcFPM',
 
     mount(host) {
         const { stage, uiRoot, windowManager, prefs } = host;
@@ -207,56 +207,30 @@ export const FpmExperiment = {
         function rebuildLedMatrixDOM() {
             const container = $('led-matrix-grid');
             if (!container) return;
-            const layout = FPM_LED_LAYOUTS[store.params.ledLayout] || FPM_LED_LAYOUTS.annular69;
+            const layout = FPM_LED_LAYOUTS[store.params.ledLayout] || FPM_LED_LAYOUTS.grid7;
             const leds = engine.leds;
+            const grid = layout.grid;
             container.innerHTML = '';
+            container.className = 'fpm-led-grid';
+            container.style.gridTemplateColumns = `repeat(${grid}, 1fr)`;
+            const dotPx = grid >= 9 ? 13 : (grid === 7 ? 16 : 20);
+            container.style.gap = grid >= 9 ? '4px' : '6px';
+
+            const mapRC = new Map();
+            leds.forEach(ld => mapRC.set(`${ld.row},${ld.col}`, ld));
             ledDotElements = new Array(leds.length);
 
-            if (layout.id === 'annular69') {
-                container.className = 'fpm-led-annular';
-                container.style.gridTemplateColumns = '';
-                container.style.gap = '';
-                const boardPx = 158;
-                const center = boardPx / 2;
-                const maxR = Math.max(1, layout.ringCount * store.params.ledPitchMm);
-                const scale = (center - 10) / maxR;
-
-                for (let i = 0; i < leds.length; i++) {
-                    const ld = leds[i];
+            for (let r = 0; r < grid; r++) {
+                for (let c = 0; c < grid; c++) {
+                    const ld = mapRC.get(`${r},${c}`);
                     const btn = document.createElement('button');
-                    btn.className = 'fpm-led-dot is-annular' + (ld.isBrightfield ? ' is-bf' : '');
+                    btn.className = 'fpm-led-dot' + (ld.isBrightfield ? ' is-bf' : '');
                     btn.dataset.ledIdx = String(ld.idx);
-                    const dotPx = ld.ring === 0 ? 11 : 9.5;
                     btn.style.width = `${dotPx}px`;
                     btn.style.height = `${dotPx}px`;
-                    btn.style.left = `${(center + ld.idealXMm * scale).toFixed(1)}px`;
-                    btn.style.top = `${(center + ld.idealYMm * scale).toFixed(1)}px`;
-                    btn.title = `${ld.coordLabel} · ${ld.isBrightfield ? '明场 BF' : '暗场 DF'} · NA ${ld.naIllu.toFixed(3)}`;
+                    btn.title = `LED ${ld.coordLabel} · ${ld.isBrightfield ? '明场 BF' : '暗场 DF'} · NA ${ld.naIllu.toFixed(3)}`;
                     container.appendChild(btn);
                     ledDotElements[ld.idx] = btn;
-                }
-            } else {
-                const grid = layout.grid;
-                container.className = 'fpm-led-grid';
-                container.style.gridTemplateColumns = `repeat(${grid}, 1fr)`;
-                const dotPx = grid >= 9 ? 13 : 16;
-                container.style.gap = grid >= 9 ? '4px' : '6px';
-
-                const mapRC = new Map();
-                leds.forEach(ld => mapRC.set(`${ld.row},${ld.col}`, ld));
-
-                for (let r = 0; r < grid; r++) {
-                    for (let c = 0; c < grid; c++) {
-                        const ld = mapRC.get(`${r},${c}`);
-                        const btn = document.createElement('button');
-                        btn.className = 'fpm-led-dot' + (ld.isBrightfield ? ' is-bf' : '');
-                        btn.dataset.ledIdx = String(ld.idx);
-                        btn.style.width = `${dotPx}px`;
-                        btn.style.height = `${dotPx}px`;
-                        btn.title = `LED ${ld.coordLabel} · ${ld.isBrightfield ? '明场 BF' : '暗场 DF'} · NA ${ld.naIllu.toFixed(3)}`;
-                        container.appendChild(btn);
-                        ledDotElements[ld.idx] = btn;
-                    }
                 }
             }
             syncLedMatrixDOM();
@@ -459,7 +433,7 @@ export const FpmExperiment = {
 
             $('optics-pairing-badge').textContent =
                 `M = ${obj.tubeLensFocalMm} / ${obj.fObjMm} = ${obj.mag.toFixed(1)}× · ${obj.opticalSystem}`;
-            $('label-pitch').textContent = layout.id === 'annular69' ? '环间距 r' : 'LED 间距 p';
+            $('label-pitch').textContent = 'LED 间距 p';
 
             $('algo-type').value = params.algorithm;
             $('slider-iters').value = params.maxIters;
@@ -484,7 +458,7 @@ export const FpmExperiment = {
             $('val-jitter').textContent = `±${params.ledJitterMm.toFixed(1)} mm`;
 
             $('bom-led-model').textContent = layout.model;
-            $('bom-led-desc').textContent = `${layout.descPrefix} (${layout.id === 'annular69' ? 'r' : 'p'}=${params.ledPitchMm.toFixed(1)}mm · h=${params.ledHeightMm}mm)`;
+            $('bom-led-desc').textContent = `${layout.descPrefix} (p=${params.ledPitchMm.toFixed(1)}mm · h=${params.ledHeightMm}mm)`;
             $('bom-obj-model').textContent = obj.model;
             $('bom-obj-desc').textContent = obj.desc;
             $('bom-tube-model').textContent = obj.tubeLensModel;

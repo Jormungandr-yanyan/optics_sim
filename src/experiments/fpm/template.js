@@ -75,7 +75,7 @@ export function buildFpmMarkup() {
                         </div>
                         <div class="plane-frame">
                             <canvas id="canvas-lr" width="128" height="128" class="w-full h-full plane-canvas"></canvas>
-                            <div id="lr-led-overlay" class="absolute bottom-1.5 left-1.5 px-1.5 py-0.5 rounded bg-black/65 backdrop-blur-md text-[9.5px] font-mono-num text-white/80 pointer-events-none">R0·C</div>
+                            <div id="lr-led-overlay" class="absolute bottom-1.5 left-1.5 px-1.5 py-0.5 rounded bg-black/65 backdrop-blur-md text-[9.5px] font-mono-num text-white/80 pointer-events-none">(0, 0)</div>
                         </div>
                         <p id="lr-caption" class="mt-1.5 text-[10.5px] font-mono-num text-white/50 truncate">NA_i 0.000 · 64² px</p>
                     </div>
@@ -93,7 +93,7 @@ export function buildFpmMarkup() {
                             <canvas id="canvas-spectrum" width="128" height="128" class="w-full h-full plane-canvas"></canvas>
                             <button id="btn-spec-mode" data-action="cycle-spec" class="absolute top-1.5 right-1.5 px-1.5 py-0.5 rounded-md bg-black/68 hover:bg-black/88 backdrop-blur-md text-[9.5px] text-[#ff9f0a] border border-[#ff9f0a]/45 transition cursor-pointer" title="切换：合成 k 空间频谱 / LED 位置校准分布图 (Fig. 3b)">频谱</button>
                         </div>
-                        <p id="spec-caption" class="mt-1.5 text-[10.5px] font-mono-num text-white/50 truncate">1/69 孔径合成</p>
+                        <p id="spec-caption" class="mt-1.5 text-[10.5px] font-mono-num text-white/50 truncate">1/49 孔径合成</p>
                     </div>
 
                     <!-- 3. 高分重建振幅 -->
@@ -200,7 +200,7 @@ export function buildFpmMarkup() {
                     <div>
                         <div class="flex items-center justify-between px-1 pb-1.5">
                             <span class="text-[11px] font-medium text-white/45">可编程 LED 阵列 (点击点亮)</span>
-                            <span id="led-bf-count" class="text-[10.5px] font-mono-num text-white/55">BF 9 · DF 60</span>
+                            <span id="led-bf-count" class="text-[10.5px] font-mono-num text-white/55">BF 9 · DF 40</span>
                         </div>
                         <div class="fpm-led-board">
                             <div id="led-matrix-grid" class="fpm-led-grid"></div>
@@ -331,13 +331,13 @@ export function buildFpmMarkup() {
                     </div>
 
                     <div>
-                        <div class="ios-section-label">LED 阵列拓扑</div>
+                        <div class="ios-section-label">方形 LED 阵列规模</div>
                         <div class="grid grid-cols-3 gap-1.5">
-                            <button data-layout="annular69" class="layout-btn ios-tile is-active text-center py-2">
-                                <div class="text-[11.5px] font-semibold">环形 69</div>
-                                <div class="text-[9.5px] text-white/45 font-mono-num">tcFPM</div>
+                            <button data-layout="grid5" class="layout-btn ios-tile text-center py-2">
+                                <div class="text-[11.5px] font-semibold">5×5</div>
+                                <div class="text-[9.5px] text-white/45 font-mono-num">25 颗</div>
                             </button>
-                            <button data-layout="grid7" class="layout-btn ios-tile text-center py-2">
+                            <button data-layout="grid7" class="layout-btn ios-tile is-active text-center py-2">
                                 <div class="text-[11.5px] font-semibold">7×7</div>
                                 <div class="text-[9.5px] text-white/45 font-mono-num">49 颗</div>
                             </button>
@@ -372,17 +372,17 @@ export function buildFpmMarkup() {
                     <div class="ios-group ios-group-pad flex flex-col gap-3">
                         <div class="flex flex-col gap-1.5">
                             <div class="flex justify-between text-[12px]">
-                                <span id="label-pitch" class="text-white/80">环间距 r</span>
-                                <span id="val-pitch" class="font-mono-num text-[#64d2ff] font-medium">5.0 mm</span>
+                                <span id="label-pitch" class="text-white/80">LED 间距 p</span>
+                                <span id="val-pitch" class="font-mono-num text-[#64d2ff] font-medium">4.0 mm</span>
                             </div>
-                            <input id="slider-pitch" type="range" min="2.0" max="7.0" step="0.5" value="5.0" style="--slider-accent: #64d2ff;" class="ios-slider" />
+                            <input id="slider-pitch" type="range" min="2.0" max="7.0" step="0.5" value="4.0" style="--slider-accent: #64d2ff;" class="ios-slider" />
                         </div>
                         <div class="flex flex-col gap-1.5">
                             <div class="flex justify-between text-[12px]">
                                 <span class="text-white/80">阵列到样本高度 h</span>
-                                <span id="val-height" class="font-mono-num text-[#64d2ff] font-medium">80 mm</span>
+                                <span id="val-height" class="font-mono-num text-[#64d2ff] font-medium">55 mm</span>
                             </div>
-                            <input id="slider-height" type="range" min="35" max="100" step="5" value="80" style="--slider-accent: #64d2ff;" class="ios-slider" />
+                            <input id="slider-height" type="range" min="25" max="100" step="1" value="55" style="--slider-accent: #64d2ff;" class="ios-slider" />
                         </div>
                     </div>
 
@@ -433,8 +433,8 @@ export function buildFpmMarkup() {
                     样本置于无限远物镜前焦面，出射光在物镜与匹配筒镜间形成平行准直光段，筒镜将其聚焦于后焦面 <span class="font-mono-num text-[#64d2ff]">f_TL</span> 处的 CMOS，系统倍率满足 <span class="font-mono-num text-[#64d2ff]">M = f_TL / f_obj</span>（Olympus UIS2 配 <span class="font-mono-num">180mm</span>，Nikon CFI60 配 <span class="font-mono-num">200mm</span>）。
                 </div>
                 <div class="ios-group ios-group-pad">
-                    <div class="text-white font-medium mb-1">2. 环形非周期 69 颗 LED 阵列</div>
-                    相比传统矩形点阵，中心 1 颗 + 5 环 (<span class="font-mono-num text-white">8/12/16/16/16</span>) 环形排布可避免周期栅格伪影，并通过合成孔径 <span class="font-mono-num text-[#64d2ff]">NA_syn = NA_obj + NA_illu</span> 突破空间带宽积瓶颈。
+                    <div class="text-white font-medium mb-1">2. 方形可编程 LED 阵列与合成孔径</div>
+                    底部方形可编程 LED 矩阵 (<span class="font-mono-num text-white">5×5 / 7×7 / 9×9</span>) 逐颗倾斜照明将样本频谱平移至低 NA 物镜光瞳内，合成等效数值孔径 <span class="font-mono-num text-[#64d2ff]">NA_syn = NA_obj + NA_illu</span>，突破空间带宽积瓶颈。
                 </div>
                 <div class="ios-group ios-group-pad">
                     <div class="text-white font-medium mb-1">3. 两步 LED 位置校准 (tcFPM, Wei et al., JBO 2021)</div>
@@ -485,8 +485,8 @@ export function buildFpmMarkup() {
                             </tr>
                             <tr class="hover:bg-white/5 transition">
                                 <td class="py-2 px-2.5 font-medium text-[#30d158] whitespace-nowrap">LED 阵列</td>
-                                <td id="bom-led-model" class="py-2 px-2.5 font-mono-num text-[#64d2ff] whitespace-nowrap">tcFPM-Ring-69 (MP-1616)</td>
-                                <td id="bom-led-desc" class="py-2 px-2.5 text-white/60">环形非周期 69 颗 SMD LED 阵列 (r=5.0mm · h=80mm)</td>
+                                <td id="bom-led-model" class="py-2 px-2.5 font-mono-num text-[#64d2ff] whitespace-nowrap">FPM-LED-7×7 (SMD5050)</td>
+                                <td id="bom-led-desc" class="py-2 px-2.5 text-white/60">7×7 方形可编程 RGB SMD LED 阵列 (p=4.0mm · h=55mm)</td>
                                 <td class="py-2 px-2.5 text-right"><button data-focus="led" class="px-2.5 py-0.5 rounded-full bg-[#0a84ff]/20 hover:bg-[#0a84ff] text-[#64d2ff] hover:text-white text-[11px] font-medium transition cursor-pointer">聚焦</button></td>
                             </tr>
                             <tr class="hover:bg-white/5 transition">

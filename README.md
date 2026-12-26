@@ -62,7 +62,7 @@ OPTICS/
         ├── fabry-perot/            # 实验 6：法布里-珀罗多光束干涉仪 (?exp=fabry-perot)
         ├── brewster/               # 实验 7：布儒斯特角与菲涅耳反射 (?exp=brewster)
         ├── grating/                # 实验 8：光栅光谱仪与色散测量 (?exp=grating)
-        └── fpm/                    # 实验 9：傅里叶叠层显微 (?exp=fpm，经典无限远物镜+匹配筒镜 / 环形 69-LED / tcFPM 两步位置校准)
+        └── fpm/                    # 实验 9：傅里叶叠层显微 (?exp=fpm，经典无限远物镜+匹配筒镜 / 方形 LED 阵列 / tcFPM 两步位置校准)
 ```
 
 ## 接入新光学实验指南

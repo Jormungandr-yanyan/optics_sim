@@ -223,7 +223,7 @@ export class FpmScene3D {
         octx.fillStyle = '#30d158'; octx.font = 'bold 19px monospace';
         octx.fillText('tcFPM SYNC-MCU', 14, 34);
         octx.fillStyle = '#64d2ff'; octx.font = '14px monospace';
-        octx.fillText('ANNULAR 69 / MATRIX', 14, 60);
+        octx.fillText('LED MATRIX + TRIG', 14, 60);
         octx.fillStyle = '#94a3b8'; octx.font = '13px monospace';
         octx.fillText('INF-OPTICS · TRIG', 14, 82);
 
@@ -597,8 +597,7 @@ export class FpmScene3D {
         this.ledEmissiveMats = [];
 
         const params = this.store.params;
-        const layout = FPM_LED_LAYOUTS[params.ledLayout] || FPM_LED_LAYOUTS.annular69;
-        const isAnnular = layout.id === 'annular69';
+        const layout = FPM_LED_LAYOUTS[params.ledLayout] || FPM_LED_LAYOUTS.grid7;
         const pitchM = mm(params.ledPitchMm);
 
         const blackMat  = new THREE.MeshStandardMaterial({ color: 0x151a24, metalness: 0.65, roughness: 0.35 });
@@ -607,10 +606,8 @@ export class FpmScene3D {
         const smdMat    = new THREE.MeshStandardMaterial({ color: 0xf1f5f9, metalness: 0.15, roughness: 0.45 });
         const steelMat  = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, metalness: 0.94, roughness: 0.16 });
 
-        const maxRadiusM = isAnnular
-            ? (layout.ringCount * pitchM)
-            : (((layout.grid - 1) / 2) * pitchM);
-        const boardRadiusM = Math.max(mm(30), maxRadiusM + mm(11));
+        const maxRadiusM = ((layout.grid - 1) / 2) * pitchM;
+        const boardRadiusM = Math.max(mm(29), maxRadiusM + mm(12));
         const pcbSize = boardRadiusM * 2;
 
         // 1. 固定于立柱的理想光轴支架、悬臂与滑块
@@ -628,31 +625,26 @@ export class FpmScene3D {
         lockKnob.position.set(X_AXIS + mm(44), -mm(6.5), COLUMN_Z);
         group.add(lockKnob);
 
-        // 2. 理想光轴参考准星（当存在 ΔX / ΔY / Δθ 安装偏差时，直观展示机械偏心）
+        // 2. 理想光轴参考方框与准星（存在 ΔX / ΔY / Δθ 安装偏差时直观展示机械偏心）
         const hasMisalign = Math.abs(params.offsetXMm || 0) > 0.05 ||
             Math.abs(params.offsetYMm || 0) > 0.05 ||
             Math.abs(params.offsetThetaDeg || 0) > 0.1;
         if (hasMisalign) {
             const retMat = new THREE.LineBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.55 });
-            const refPts = [];
-            const segs = 48;
-            for (let i = 0; i < segs; i++) {
-                const a0 = (i / segs) * Math.PI * 2;
-                const a1 = ((i + 1) / segs) * Math.PI * 2;
-                refPts.push(
-                    new THREE.Vector3(X_AXIS + Math.cos(a0) * (maxRadiusM + mm(3)), mm(3.8), Z_AXIS + Math.sin(a0) * (maxRadiusM + mm(3))),
-                    new THREE.Vector3(X_AXIS + Math.cos(a1) * (maxRadiusM + mm(3)), mm(3.8), Z_AXIS + Math.sin(a1) * (maxRadiusM + mm(3)))
-                );
-            }
+            const rBox = maxRadiusM + mm(4);
             const crossR = mm(6);
-            refPts.push(
+            const refPts = [
+                new THREE.Vector3(X_AXIS - rBox, mm(3.8), Z_AXIS - rBox), new THREE.Vector3(X_AXIS + rBox, mm(3.8), Z_AXIS - rBox),
+                new THREE.Vector3(X_AXIS + rBox, mm(3.8), Z_AXIS - rBox), new THREE.Vector3(X_AXIS + rBox, mm(3.8), Z_AXIS + rBox),
+                new THREE.Vector3(X_AXIS + rBox, mm(3.8), Z_AXIS + rBox), new THREE.Vector3(X_AXIS - rBox, mm(3.8), Z_AXIS + rBox),
+                new THREE.Vector3(X_AXIS - rBox, mm(3.8), Z_AXIS + rBox), new THREE.Vector3(X_AXIS - rBox, mm(3.8), Z_AXIS - rBox),
                 new THREE.Vector3(X_AXIS - crossR, mm(4.0), Z_AXIS), new THREE.Vector3(X_AXIS + crossR, mm(4.0), Z_AXIS),
                 new THREE.Vector3(X_AXIS, mm(4.0), Z_AXIS - crossR), new THREE.Vector3(X_AXIS, mm(4.0), Z_AXIS + crossR)
-            );
+            ];
             group.add(new THREE.LineSegments(new THREE.BufferGeometry().setFromPoints(refPts), retMat));
         }
 
-        // 3. 受全局机械偏移 (ΔX, ΔY, Δθ) 驱动的散热底盘与沉金 PCB 子组
+        // 3. 受全局机械偏移 (ΔX, ΔY, Δθ) 驱动的方形散热底盘与沉金 PCB 子组
         const boardGroup = new THREE.Group();
         boardGroup.position.set(
             X_AXIS + mm(params.offsetXMm || 0),
@@ -661,62 +653,24 @@ export class FpmScene3D {
         );
         boardGroup.rotation.y = ((params.offsetThetaDeg || 0) * Math.PI) / 180;
 
-        if (isAnnular) {
-            // 论文 Fig. 3a & Fig. 7 环形非周期 69 颗 LED 圆形沉金 PCB
-            const heatsink = new THREE.Mesh(
-                new THREE.CylinderGeometry(boardRadiusM + mm(4.5), boardRadiusM + mm(4.5), mm(7), 48),
-                blackMat
-            );
-            heatsink.position.set(0, -mm(5.0), 0);
-            boardGroup.add(heatsink);
+        const heatsink = new THREE.Mesh(new THREE.BoxGeometry(pcbSize + mm(8), mm(7), pcbSize + mm(8)), blackMat);
+        heatsink.position.set(0, -mm(5.0), 0);
+        boardGroup.add(heatsink);
 
-            const pcb = new THREE.Mesh(
-                new THREE.CylinderGeometry(boardRadiusM, boardRadiusM, mm(3.0), 48),
-                pcbMat
-            );
-            pcb.position.set(0, 0, 0);
-            boardGroup.add(pcb);
+        const pcb = new THREE.Mesh(new THREE.BoxGeometry(pcbSize, mm(3.0), pcbSize), pcbMat);
+        pcb.position.set(0, 0, 0);
+        boardGroup.add(pcb);
 
-            // 5 道沉金同心布线参考环（MeshStandardMaterial）
-            for (let r = 1; r <= layout.ringCount; r++) {
-                const ringTrack = new THREE.Mesh(
-                    new THREE.TorusGeometry(r * pitchM, mm(0.28), 6, 48),
-                    goldMat
-                );
-                ringTrack.rotation.x = Math.PI / 2;
-                ringTrack.position.set(0, mm(1.58), 0);
-                boardGroup.add(ringTrack);
-            }
-
-            // 4 颗圆周沉金安装孔
-            for (let k = 0; k < 4; k++) {
-                const a = (k * Math.PI) / 2 + Math.PI / 4;
-                const pad = new THREE.Mesh(new THREE.CylinderGeometry(mm(3.0), mm(3.0), mm(3.8), 12), goldMat);
-                pad.position.set(Math.cos(a) * (boardRadiusM - mm(5)), mm(0.3), Math.sin(a) * (boardRadiusM - mm(5)));
-                boardGroup.add(pad);
-            }
-        } else {
-            const heatsink = new THREE.Mesh(new THREE.BoxGeometry(pcbSize + mm(8), mm(7), pcbSize + mm(8)), blackMat);
-            heatsink.position.set(0, -mm(5.0), 0);
-            boardGroup.add(heatsink);
-
-            const pcb = new THREE.Mesh(new THREE.BoxGeometry(pcbSize, mm(3.0), pcbSize), pcbMat);
-            pcb.position.set(0, 0, 0);
-            boardGroup.add(pcb);
-
-            const cOff = boardRadiusM - mm(6.5);
-            [[-cOff, -cOff], [cOff, -cOff], [-cOff, cOff], [cOff, cOff]].forEach(([cx, cz]) => {
-                const pad = new THREE.Mesh(new THREE.CylinderGeometry(mm(3.4), mm(3.4), mm(3.8), 12), goldMat);
-                pad.position.set(cx, mm(0.3), cz);
-                boardGroup.add(pad);
-            });
-        }
+        const cOff = boardRadiusM - mm(6.5);
+        [[-cOff, -cOff], [cOff, -cOff], [-cOff, cOff], [cOff, cOff]].forEach(([cx, cz]) => {
+            const pad = new THREE.Mesh(new THREE.CylinderGeometry(mm(3.4), mm(3.4), mm(3.8), 12), goldMat);
+            pad.position.set(cx, mm(0.3), cz);
+            boardGroup.add(pad);
+        });
         group.add(boardGroup);
 
-        // 4. 逐颗按真实物理坐标 (trueXMm, trueYMm)（含单珠焊偏）构建 SMD LED 灯珠
-        const smdSize = isAnnular
-            ? Math.min(mm(2.2), pitchM * 0.44)
-            : Math.min(mm(3.0), pitchM * 0.58);
+        // 4. 逐颗按真实物理坐标 (trueXMm, trueYMm)（含单珠焊偏）构建方形 SMD5050 LED 灯珠
+        const smdSize = Math.min(mm(3.0), pitchM * 0.58);
         const smdGeo = new THREE.BoxGeometry(smdSize, mm(1.5), smdSize);
         const domeGeo = new THREE.SphereGeometry(smdSize * 0.38, 10, 10);
 
@@ -741,8 +695,7 @@ export class FpmScene3D {
             this.ledEmissiveMats.push(emMat);
         }
 
-        const lblText = isAnnular ? '环形 69-LED 阵列' : `${layout.grid}×${layout.grid} LED 阵列`;
-        const lbl = createLabelSprite(lblText, 'rgba(48, 209, 88, 0.72)', this.store.view.showLabels);
+        const lbl = createLabelSprite(`${layout.grid}×${layout.grid} LED 阵列`, 'rgba(48, 209, 88, 0.72)', this.store.view.showLabels);
         lbl.position.set(X_AXIS + boardRadiusM + mm(46), mm(6), Z_AXIS);
         group.add(lbl);
         this.dynamicLabels.push(lbl);
