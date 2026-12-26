@@ -54,7 +54,7 @@ export const FPM_LED_LAYOUTS = Object.freeze({
         grid: 9,
         count: 81,
         defaultPitchMm: 4.0,
-        defaultHeightMm: 55,
+        defaultHeightMm: 50,
         model: 'FPM-LED-9×9 (SMD5050)',
         descPrefix: '9×9 方形可编程 RGB SMD LED 阵列'
     }
@@ -85,7 +85,7 @@ export const FPM_OBJECTIVES = Object.freeze({
         tubeLensShort: 'TTL180-A (f=180mm)',
         tubeLensModel: 'Thorlabs TTL180-A · f=180mm',
         tubeLensDesc: 'Olympus UIS2 匹配无限远筒镜 (f=180mm · CA Ø30mm · 60mm 笼式)',
-        defaultHeightMm: 55,
+        defaultHeightMm: 50,
         desc: '4× / NA 0.10 无限远平场消色差物镜 (f_obj=45mm · WD 18.5mm · 配 f=180mm 筒镜)'
     },
     '10x': {
@@ -1021,8 +1021,9 @@ export class FpmEngine {
         const nHR = this.nHR;
         const nLR = this.nLR;
 
-        const alphaObj = algo === 'gs' ? 1.0 : (algo === 'epie' ? 0.72 : 0.92);
-        const regObj = algo === 'gs' ? 1e-6 : (algo === 'epie' ? 0.04 : 0.02);
+        // 严格 rPIE / ePIE / GS 步长与正则权重：满足 α / (2√(β(1-β))) ≤ 1，保证抗锯齿光瞳边缘 m∈[0,1] 无条件稳定
+        const alphaObj = algo === 'gs' ? 0.95 : (algo === 'epie' ? 0.85 : 0.88);
+        const betaObj  = algo === 'gs' ? 0.50 : (algo === 'epie' ? 1.00 : 0.35);
 
         const u0 = Math.round(led.estUCont);
         const v0 = Math.round(led.estVCont);
@@ -1102,7 +1103,7 @@ export class FpmEngine {
                 const pre = this._shPRe[idx];
                 const pim = this._shPIm[idx];
 
-                const pDen = pre * pre + pim * pim + regObj;
+                const pDen = (1 - betaObj) * (pre * pre + pim * pim) + betaObj;
                 this.recSpecRe[sIdx] = ore + alphaObj * (pre * dRe + pim * dIm) / pDen;
                 this.recSpecIm[sIdx] = oim + alphaObj * (pre * dIm - pim * dRe) / pDen;
 

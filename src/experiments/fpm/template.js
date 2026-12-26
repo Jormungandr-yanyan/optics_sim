@@ -30,13 +30,13 @@ export function buildFpmMarkup() {
                 <span class="ios-bar-sep"></span>
                 <div class="flex items-center gap-2 text-[11.5px] font-mono-num text-white/80 whitespace-nowrap overflow-hidden">
                     <span class="flex items-center gap-1.5">
-                        <span id="hud-led-dot" class="w-2 h-2 rounded-full bg-[#ff453a] shadow-[0_0_8px_#ff453a] shrink-0"></span>
-                        <span id="hud-wavelength" class="text-white font-medium">633 nm</span>
+                        <span id="hud-led-dot" class="w-2 h-2 rounded-full bg-[#30d158] shadow-[0_0_8px_#30d158] shrink-0"></span>
+                        <span id="hud-wavelength" class="text-white font-medium">532 nm</span>
                     </span>
                     <span class="text-white/25 hidden xl:inline">·</span>
                     <span id="hud-obj-spec" class="text-white/80 hidden xl:inline">4× ∞ · f_TL 180mm</span>
                     <span class="text-white/25 hidden 2xl:inline">·</span>
-                    <span id="hud-syn-na" class="text-[#64d2ff] font-medium hidden 2xl:inline">NA_syn 0.40</span>
+                    <span id="hud-syn-na" class="text-[#64d2ff] font-medium hidden 2xl:inline">NA_syn 0.51</span>
                 </div>
             </div>
         </header>
@@ -74,7 +74,7 @@ export function buildFpmMarkup() {
                             <span id="lr-mode-badge" class="text-[10px] font-mono-num px-1.5 rounded bg-[#64d2ff]/20 text-[#64d2ff]">明场 BF</span>
                         </div>
                         <div class="plane-frame">
-                            <canvas id="canvas-lr" width="128" height="128" class="w-full h-full plane-canvas"></canvas>
+                            <canvas id="canvas-lr" width="128" height="128" class="w-full h-full block"></canvas>
                             <div id="lr-led-overlay" class="absolute bottom-1.5 left-1.5 px-1.5 py-0.5 rounded bg-black/65 backdrop-blur-md text-[9.5px] font-mono-num text-white/80 pointer-events-none">(0, 0)</div>
                         </div>
                         <p id="lr-caption" class="mt-1.5 text-[10.5px] font-mono-num text-white/50 truncate">NA_i 0.000 · 64² px</p>
@@ -90,7 +90,7 @@ export function buildFpmMarkup() {
                             <span id="overlap-badge" class="text-[10px] font-mono-num text-[#30d158] shrink-0">重叠 69%</span>
                         </div>
                         <div class="plane-frame">
-                            <canvas id="canvas-spectrum" width="128" height="128" class="w-full h-full plane-canvas"></canvas>
+                            <canvas id="canvas-spectrum" width="128" height="128" class="w-full h-full block"></canvas>
                             <button id="btn-spec-mode" data-action="cycle-spec" class="absolute top-1.5 right-1.5 px-1.5 py-0.5 rounded-md bg-black/68 hover:bg-black/88 backdrop-blur-md text-[9.5px] text-[#ff9f0a] border border-[#ff9f0a]/45 transition cursor-pointer" title="切换：合成 k 空间频谱 / LED 位置校准分布图 (Fig. 3b)">频谱</button>
                         </div>
                         <p id="spec-caption" class="mt-1.5 text-[10.5px] font-mono-num text-white/50 truncate">1/49 孔径合成</p>
@@ -106,7 +106,7 @@ export function buildFpmMarkup() {
                             <span id="amp-rmse-badge" class="text-[10px] font-mono-num text-[#64d2ff] shrink-0">低分初值</span>
                         </div>
                         <div class="plane-frame">
-                            <canvas id="canvas-amp" width="128" height="128" class="w-full h-full plane-canvas touch-none"></canvas>
+                            <canvas id="canvas-amp" width="128" height="128" class="w-full h-full block touch-none"></canvas>
                             <button id="btn-amp-mode" data-action="cycle-amp" class="absolute top-1.5 right-1.5 px-1.5 py-0.5 rounded-md bg-black/68 hover:bg-black/88 backdrop-blur-md text-[9.5px] text-[#64d2ff] border border-[#64d2ff]/40 transition cursor-pointer" title="切换：重建 / 分屏对比 / 真值">重建</button>
                         </div>
                         <p id="amp-caption" class="mt-1.5 text-[10.5px] text-white/50 truncate">USAF 1951 分辨率靶</p>
@@ -122,7 +122,7 @@ export function buildFpmMarkup() {
                             <span id="phase-rmse-badge" class="text-[10px] font-mono-num text-[#bf5af2] shrink-0">待恢复</span>
                         </div>
                         <div class="plane-frame">
-                            <canvas id="canvas-phase" width="128" height="128" class="w-full h-full plane-canvas"></canvas>
+                            <canvas id="canvas-phase" width="128" height="128" class="w-full h-full block"></canvas>
                             <button id="btn-phase-mode" data-action="cycle-phase" class="absolute top-1.5 right-1.5 px-1.5 py-0.5 rounded-md bg-black/68 hover:bg-black/88 backdrop-blur-md text-[9.5px] text-[#bf5af2] border border-[#bf5af2]/45 transition cursor-pointer" title="切换：定量相位 / 相位真值 / 瞳函数像差">相位</button>
                         </div>
                         <p id="phase-caption" class="mt-1.5 text-[10.5px] font-mono-num text-white/50 truncate">φ ∈ [-π, π] rad</p>
@@ -323,8 +323,8 @@ export function buildFpmMarkup() {
                     <div>
                         <div class="ios-section-label">照明波长 λ</div>
                         <div class="grid grid-cols-4 gap-1.5">
-                            <button data-wl="red" class="wl-btn is-active"><span class="w-1.5 h-1.5 rounded-full bg-[#ff453a]"></span>633</button>
-                            <button data-wl="green" class="wl-btn"><span class="w-1.5 h-1.5 rounded-full bg-[#30d158]"></span>532</button>
+                            <button data-wl="red" class="wl-btn"><span class="w-1.5 h-1.5 rounded-full bg-[#ff453a]"></span>633</button>
+                            <button data-wl="green" class="wl-btn is-active"><span class="w-1.5 h-1.5 rounded-full bg-[#30d158]"></span>532</button>
                             <button data-wl="blue" class="wl-btn"><span class="w-1.5 h-1.5 rounded-full bg-[#0a84ff]"></span>450</button>
                             <button data-wl="gray" class="wl-btn"><span class="w-1.5 h-1.5 rounded-full bg-white/80"></span>灰度</button>
                         </div>
@@ -337,11 +337,11 @@ export function buildFpmMarkup() {
                                 <div class="text-[11.5px] font-semibold">5×5</div>
                                 <div class="text-[9.5px] text-white/45 font-mono-num">25 颗</div>
                             </button>
-                            <button data-layout="grid7" class="layout-btn ios-tile is-active text-center py-2">
+                            <button data-layout="grid7" class="layout-btn ios-tile text-center py-2">
                                 <div class="text-[11.5px] font-semibold">7×7</div>
                                 <div class="text-[9.5px] text-white/45 font-mono-num">49 颗</div>
                             </button>
-                            <button data-layout="grid9" class="layout-btn ios-tile text-center py-2">
+                            <button data-layout="grid9" class="layout-btn ios-tile is-active text-center py-2">
                                 <div class="text-[11.5px] font-semibold">9×9</div>
                                 <div class="text-[9.5px] text-white/45 font-mono-num">81 颗</div>
                             </button>
@@ -380,9 +380,9 @@ export function buildFpmMarkup() {
                         <div class="flex flex-col gap-1.5">
                             <div class="flex justify-between text-[12px]">
                                 <span class="text-white/80">阵列到样本高度 h</span>
-                                <span id="val-height" class="font-mono-num text-[#64d2ff] font-medium">55 mm</span>
+                                <span id="val-height" class="font-mono-num text-[#64d2ff] font-medium">50 mm</span>
                             </div>
-                            <input id="slider-height" type="range" min="25" max="100" step="1" value="55" style="--slider-accent: #64d2ff;" class="ios-slider" />
+                            <input id="slider-height" type="range" min="25" max="100" step="1" value="50" style="--slider-accent: #64d2ff;" class="ios-slider" />
                         </div>
                     </div>
 
@@ -485,8 +485,8 @@ export function buildFpmMarkup() {
                             </tr>
                             <tr class="hover:bg-white/5 transition">
                                 <td class="py-2 px-2.5 font-medium text-[#30d158] whitespace-nowrap">LED 阵列</td>
-                                <td id="bom-led-model" class="py-2 px-2.5 font-mono-num text-[#64d2ff] whitespace-nowrap">FPM-LED-7×7 (SMD5050)</td>
-                                <td id="bom-led-desc" class="py-2 px-2.5 text-white/60">7×7 方形可编程 RGB SMD LED 阵列 (p=4.0mm · h=55mm)</td>
+                                <td id="bom-led-model" class="py-2 px-2.5 font-mono-num text-[#64d2ff] whitespace-nowrap">FPM-LED-9×9 (SMD5050)</td>
+                                <td id="bom-led-desc" class="py-2 px-2.5 text-white/60">9×9 方形可编程 RGB SMD LED 阵列 (p=4.0mm · h=50mm)</td>
                                 <td class="py-2 px-2.5 text-right"><button data-focus="led" class="px-2.5 py-0.5 rounded-full bg-[#0a84ff]/20 hover:bg-[#0a84ff] text-[#64d2ff] hover:text-white text-[11px] font-medium transition cursor-pointer">聚焦</button></td>
                             </tr>
                             <tr class="hover:bg-white/5 transition">
